@@ -74,8 +74,8 @@ kept per user:
 
 | System  | Folder |
 |---------|--------|
-| Windows | `%APPDATA%\Erome Suite` (browser profile: `%LOCALAPPDATA%\Erome Suite`) |
-| Mac     | `~/Library/Application Support/Erome Suite` |
+| Windows | `%APPDATA%\erome-suite` (browser profile: `%LOCALAPPDATA%\erome-suite`) |
+| Mac     | `~/Library/Application Support/erome-suite` |
 | Linux   | `~/.config/erome-suite` (browser profile: `~/.local/share/erome-suite`) |
 
 To keep everything beside the app instead (for example on a USB stick), put an

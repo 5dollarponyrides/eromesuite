@@ -57,8 +57,8 @@ New in 5.1
 New in 5.3.0
   Data       Settings, the saved queue and watchlist, and the login window's
   folder     browser profile now live in a per-user folder instead of next to
-             the app: %APPDATA%/Erome Suite on Windows, ~/Library/Application
-             Support/Erome Suite on a Mac, ~/.config/erome-suite on Linux.
+             the app: %APPDATA%/erome-suite on Windows, ~/Library/Application
+             Support/erome-suite on a Mac, ~/.config/erome-suite on Linux.
              Existing settings are copied there on first launch. Downloads are
              unchanged: they go wherever the Library field says. Put an empty
              file named erome_suite.portable next to the app to keep
@@ -187,6 +187,11 @@ else:
         HAS_TB = False
 
 APP_NAME = "Erome Suite"
+# Folder and file names never have spaces in them. Versions up to 5.5.0 used
+# APP_NAME as the folder name on Windows and macOS; migrate_legacy_files()
+# moves those over.
+APP_SLUG = "erome-suite"
+OLD_DIR_NAME = "Erome Suite"
 VERSION = "5.5.0"
 
 # Where this app's releases are published, as "owner/name" on GitHub. Used only
@@ -325,13 +330,49 @@ def data_dirs():
     if sys.platform.startswith("win"):
         roaming = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
         local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
-        return roaming / APP_NAME, local / APP_NAME
+        return roaming / APP_SLUG, local / APP_SLUG
     if sys.platform == "darwin":
-        d = home / "Library" / "Application Support" / APP_NAME
+        d = home / "Library" / "Application Support" / APP_SLUG
         return d, d
     cfg = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
     share = Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
-    return cfg / "erome-suite", share / "erome-suite"
+    return cfg / APP_SLUG, share / APP_SLUG
+
+
+def old_data_dirs():
+    """Where versions up to 5.5.0 kept things on Windows and macOS (folder
+    names with a space). None elsewhere and in portable mode."""
+    if DATA_DIR == APP_DIR:
+        return None, None
+    if sys.platform.startswith("win") or sys.platform == "darwin":
+        return DATA_DIR.with_name(OLD_DIR_NAME), LOCAL_DIR.with_name(OLD_DIR_NAME)
+    return None, None
+
+
+def move_old_dir(old, new):
+    """Rename an old-named folder to its new name. If the new one already
+    exists, nothing is touched. Falls back to copying the settings file when
+    the rename fails (a file in use, usually the login browser)."""
+    if old is None or old == new or not old.is_dir() or new.exists():
+        return
+    try:
+        new.parent.mkdir(parents=True, exist_ok=True)
+        old.rename(new)
+        STARTUP_NOTES.append(f"Settings moved from {old} to {new}.")
+        return
+    except OSError:
+        pass
+    old_cfg = old / CONFIG_NAME
+    if old_cfg.is_file():
+        try:
+            new.mkdir(parents=True, exist_ok=True)
+            for f in old.iterdir():
+                if f.is_file():
+                    shutil.copy2(f, new / f.name)
+            STARTUP_NOTES.append(f"Settings copied from {old} to {new}. The old "
+                                 f"folder could not be moved and is no longer used.")
+        except OSError as e:
+            STARTUP_NOTES.append(f"Could not copy settings to {new}: {e}")
 
 
 DATA_DIR, LOCAL_DIR = data_dirs()
@@ -342,9 +383,15 @@ STARTUP_NOTES = []   # things to tell the user once the window is up
 def migrate_legacy_files():
     """First launch after the move: bring settings (copied, so an older copy of
     the app still works) and the login browser profile (moved, it is large)
-    over from beside the app. Never overwrites anything already moved."""
+    over from beside the app. Never overwrites anything already moved.
+    Also moves the folders versions up to 5.5.0 used on Windows and macOS,
+    whose names had a space in them."""
     if DATA_DIR == APP_DIR:
         return
+    old_data, old_local = old_data_dirs()
+    move_old_dir(old_data, DATA_DIR)
+    if old_local != old_data:
+        move_old_dir(old_local, LOCAL_DIR)
     old_cfg = APP_DIR / CONFIG_NAME
     if old_cfg.is_file() and not CONFIG_PATH.exists():
         try:
@@ -3887,7 +3934,8 @@ def album_word_filter(o, title, uploader):
     return ""
 
 
-TASK_NAME = "Erome Suite scheduled run"
+TASK_NAME = "erome-suite-run"
+OLD_TASK_NAME = "Erome Suite scheduled run"   # up to 5.5.0
 RUN_LOG = "erome_suite_run.log"
 
 
@@ -4102,6 +4150,30 @@ def headless_command():
     if exe.name.lower() == "python.exe" and exe.with_name("pythonw.exe").exists():
         exe = exe.with_name("pythonw.exe")
     return [str(exe), os.path.abspath(__file__)]
+
+
+def rename_old_task():
+    """Windows: a daily run made by version 5.5.0 or older is named with
+    spaces. Make the same task under the new name, then delete the old one.
+    Checked once; the old task keeps working if anything here fails."""
+    if not sys.platform.startswith("win"):
+        return
+    cfg = load_config()
+    if cfg.get("task_renamed"):
+        return
+    code, _out = schtasks("/Query", "/TN", OLD_TASK_NAME)
+    when = cfg.get("schedule_time")
+    if code == 0 and when:
+        command = " ".join(f'"{a}"' for a in headless_command()) + " --run"
+        made, _out = schtasks("/Create", "/F", "/SC", "DAILY", "/ST", when,
+                              "/TN", TASK_NAME, "/TR", command)
+        if made != 0:
+            return   # try again next launch
+        schtasks("/Delete", "/F", "/TN", OLD_TASK_NAME)
+    elif code == 0:
+        return   # no saved time to copy: leave it, the user can remake it
+    cfg["task_renamed"] = True
+    save_config(cfg)
 
 
 def schtasks(*args):
@@ -7997,8 +8069,11 @@ class App:
 
         def job(stop):
             if windows:
-                return schtasks("/Create", "/F", "/SC", "DAILY", "/ST", when,
-                                "/TN", TASK_NAME, "/TR", command)
+                result = schtasks("/Create", "/F", "/SC", "DAILY", "/ST", when,
+                                  "/TN", TASK_NAME, "/TR", command)
+                if result[0] == 0:
+                    schtasks("/Delete", "/F", "/TN", OLD_TASK_NAME)
+                return result
             ok, how, out = schedule_install(when, headless_command() + ["--run"])
             if ok:
                 self.post(f"The schedule uses {how}.", "dim")
@@ -8033,7 +8108,9 @@ class App:
 
         def job(stop):
             if sys.platform.startswith("win"):
-                return schtasks("/Delete", "/F", "/TN", TASK_NAME)
+                old = schtasks("/Delete", "/F", "/TN", OLD_TASK_NAME)
+                result = schtasks("/Delete", "/F", "/TN", TASK_NAME)
+                return old if result[0] != 0 and old[0] == 0 else result
             removed, detail = schedule_uninstall()
             return (0 if removed else 1), detail
 
@@ -8233,6 +8310,10 @@ def main():
         sys.exit(self_test(args.self_test))
     install_crash_hooks()
     migrate_legacy_files()
+    try:
+        rename_old_task()
+    except Exception:
+        pass
     if args.run:
         sys.exit(headless_run(args.no_liked, args.no_watchlist, args.no_queue))
 
