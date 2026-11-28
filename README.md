@@ -124,6 +124,31 @@ first. Then delete the app, and the settings folders in the table above.
 password and the login browser profile without removing anything else. Your
 Library folder is never touched: delete it yourself if you want it gone.
 
+## Browser userscript
+
+`userscript/erome-enhancement-suite.user.js` adds infinite scroll, filters,
+blacklists, favourites, keyboard navigation and better video controls to
+erome.com in your browser. It works on its own, and also feeds the app:
+
+- **D** on an album (or on a hovered or selected card in a list) copies it for
+  Erome Suite; **Shift+D** copies every visible album. With **Watch clipboard**
+  on in the app, they are queued straight away.
+- **Send this login to Erome Suite** (in the userscript manager's menu) hands
+  your browser's login to the app.
+- Its **Export settings** backup can be imported in the app's Watchlist tab to
+  add every user you starred.
+
+To install it, add a userscript manager such as
+[Tampermonkey](https://www.tampermonkey.net/) or
+[Violentmonkey](https://violentmonkey.github.io/), then open
+[the script](https://raw.githubusercontent.com/5dollarponyrides/eromesuite/main/userscript/erome-enhancement-suite.user.js)
+and click Install. It updates itself from this repository.
+
+Upgrading from version 3.7.0 or older: 3.7.1 installs as a separate script,
+so first click **Export settings** in the old one's settings panel,
+install this one, click **Import settings** and pick that file, then remove
+the old script.
+
 ## Buy me some lotion
 
 Erome Suite is free. If it saves you time, donations are welcome. In the app,
