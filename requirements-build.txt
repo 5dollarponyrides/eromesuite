@@ -1,0 +1,15 @@
+# Exact versions the packaged apps are built and tested with. build.py and the
+# GitHub workflow install from this file, so a new release of any of these
+# cannot change a build until you raise the number here on purpose.
+# (requirements.txt stays unpinned: that one is for running from source.)
+requests==2.34.2
+beautifulsoup4==4.15.0
+browser-cookie3==0.20.1
+ttkbootstrap==2.2.7
+websocket-client==1.9.2
+pillow==13.0.0
+apprise==2.3.0
+pystray==0.19.5
+qrcode==8.2
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10

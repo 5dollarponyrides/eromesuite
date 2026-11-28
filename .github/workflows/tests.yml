@@ -1,0 +1,30 @@
+name: Tests
+
+# Runs the whole test suite (about 700 checks) on every push and pull request,
+# on Linux with a virtual screen. Free for public repositories.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          sudo apt-get update
+          # xvfb: a screen for the window tests; ffmpeg and zbar-tools unlock the
+          # video-cover and QR-code checks
+          sudo apt-get install -y xvfb ffmpeg zbar-tools
+          python -m pip install -r requirements-build.txt
+      - name: Run the tests
+        run: python tests/run_all.py

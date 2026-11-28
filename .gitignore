@@ -1,0 +1,13 @@
+build/
+dist/
+__pycache__/
+*.pyc
+*.spec
+erome_grabber_config.json
+erome_login_profile/
+erome_suite.portable
+crash.log
+build_info.json
+instance.json
+thumbnails/
+*.AppImage
