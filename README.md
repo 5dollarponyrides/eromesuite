@@ -2,6 +2,9 @@
 
 Downloader, library manager and renamer for Erome albums, in one window.
 
+Free to use. If it saves you time, [donations are welcome](#buy-me-some-lotion)
+(Bitcoin, Ethereum or Monero).
+
 For adults only (18+). This project is not affiliated with or endorsed by
 Erome. It is meant for keeping personal copies: what you download belongs to
 the people who posted it, so do not repost or redistribute it.
