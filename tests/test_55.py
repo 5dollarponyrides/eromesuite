@@ -115,12 +115,12 @@ check("the export never contains the login", all(w not in text for w in ("SECRET
 check("it has the settings, watchlist and queue", exp["settings"]["parallel"] == 3 and "nightowl" in exp["watchlist"] and exp["queue"][0][0] == U("ROAD0003"))
 check("window position and update bookkeeping stay behind", "geometry" not in text and "update_checked_at" not in text and "welcomed" not in text)
 f = tmp / "export.json"; f.write_text(text)
-st, lib, wl, qu = mod.read_settings_export(f)
+st, lib, wl, qu, wa = mod.read_settings_export(f)
 check("a round trip brings everything back", st["parallel"] == 3 and st["skip_words"] == "a, b" and lib == str(tmp / "lib") and wl["nightowl"]["known"] == 4 and qu == [[U("ROAD0003"), "Road trip", "wanderers"]], (st, wl, qu))
 evil = dict(exp, settings=dict(exp["settings"], parallel="rm -rf", saved_cookie="erome_session=STOLEN", theme=5, file_delay=-3, unknown_key="x"),
             watchlist={"ok_name": {"known": 1, "evil": {"a": 1}}, "../../etc": {}, "x" * 80: {}},
             queue=[["https://evil.example/a/XXXX1111"], ["https://www.erome.com/a/GOOD1234", 7, None], "junk", []])
-f.write_text(json.dumps(evil)); st, lib, wl, qu = mod.read_settings_export(f)
+f.write_text(json.dumps(evil)); st, lib, wl, qu, wa = mod.read_settings_export(f)
 check("wrong types, unknown keys and a smuggled cookie are dropped", "parallel" not in st and "saved_cookie" not in st and "theme" not in st and "file_delay" not in st and "unknown_key" not in st, st)
 check("only real profile names survive", list(wl) == ["ok_name"] and wl["ok_name"] == {"known": 1}, wl)
 check("only erome album links survive", qu == [[U("GOOD1234"), None, None]], qu)

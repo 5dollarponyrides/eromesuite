@@ -75,7 +75,8 @@ Firefox window and pick `firefox` under Settings > Login.
   hours while it is open, including from the system tray, and download what is
   new.
 - **Watched albums:** single albums whose uploader may add files later. Pick
-  them in the Library (**Watch**) or paste their link on the Watchlist tab. They
+  them in the Library (**Watch**), paste their link on the Watchlist tab, or
+  press **W** on the album in your browser with the userscript. They
   are looked at again on every watchlist check and the scheduled run, and only
   the new files download. The list shows each album's uploader and ID, so two
   albums with the same title are easy to tell apart.
@@ -122,7 +123,9 @@ session. Anyone who has that file is logged in as you. Never send it to anyone
 and never attach it to a problem report. The same goes for the
 `erome_login_profile` folder.
 
-A settings export never contains your Erome login. It does contain your
+A settings export (Settings > Export...) carries your settings,
+watchlist, watched albums and queue to another PC. It never contains your
+Erome login. It does contain your
 notification addresses and proxy, which can hold passwords of their own, so
 keep exports to yourself too.
 
@@ -160,6 +163,9 @@ erome.com in your browser. It works on its own, and also feeds the app:
 - **D** on an album (or on a hovered or selected card in a list) copies it for
   Erome Suite; **Shift+D** copies every visible album. With **Watch clipboard**
   on in the app, they are queued straight away.
+- **W** does the same for watching: the app adds that album to its watched
+  albums, so files the uploader adds later get downloaded (needs **Watch
+  clipboard** on, and userscript 3.8.0 or later).
 - **Send this login to Erome Suite** (in the userscript manager's menu) hands
   your browser's login to the app.
 - Its **Export settings** backup can be imported in the app's Watchlist tab to

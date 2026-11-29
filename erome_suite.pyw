@@ -440,6 +440,10 @@ TEMP_SUFFIX = ".rntmp"
 # Clipboard text that starts with this is a login handed over by the userscript
 # ("Send this login to Erome Suite"), not a list of album links.
 COOKIE_MARKER = "EROME-SUITE-COOKIE "
+# ...and this one asks to watch the album(s) that follow (userscript key W).
+WATCH_MARKER = "EROME-SUITE-WATCH "
+ALBUM_ID_RE = re.compile(r"[A-Za-z0-9]{1,32}")
+WATCHED_KEYS = ("title", "uploader", "added", "checked", "new", "last_new", "result")
 
 
 # ================================================================ utilities
@@ -984,13 +988,14 @@ def export_settings(cfg):
         "settings": {k: cfg[k] for k in DEFAULT_SETTINGS if k in cfg},
         "library": cfg.get("out_dir", ""),
         "watchlist": cfg.get("watchlist") or {},
+        "watched_albums": cfg.get("watched_albums") or {},
         "queue": cfg.get("queue") or [],
     }
 
 
 def read_settings_export(path):
     """Read a file written by export_settings. Returns (settings, library,
-    watchlist, queue) holding only what this app understands: unknown keys,
+    watchlist, queue, watched albums) holding only what this app understands: unknown keys,
     wrong types and anything that is not an Erome album or profile are dropped.
     Raises ValueError with a sentence for the user when it is not such a file."""
     try:
@@ -1023,7 +1028,14 @@ def read_settings_export(path):
             rest = [x if isinstance(x, str) else None for x in list(item[1:3])]
             queue_items.append([album_url_for(album_id_of(item[0]))] + rest)
     library = data.get("library") if isinstance(data.get("library"), str) else ""
-    return settings, library, watch, queue_items
+    watched = {}
+    raw = data.get("watched_albums")
+    for aid, info in raw.items() if isinstance(raw, dict) else ():
+        if isinstance(aid, str) and ALBUM_ID_RE.fullmatch(aid):
+            watched[aid] = {k: v for k, v in info.items() if k in WATCHED_KEYS
+                            and isinstance(v, (int, str)) and not isinstance(v, bool)
+                            and len(str(v)) < 500} if isinstance(info, dict) else {}
+    return settings, library, watch, queue_items, watched
 
 
 # ================================================================ updates
@@ -4755,7 +4767,7 @@ class App:
         self.watch = dict(cfg.get("watchlist") or {})
         # album id -> {title, uploader, added, checked, new, last_new, result}
         self.watched_albums = {k: dict(v) for k, v in (cfg.get("watched_albums") or {}).items()
-                               if isinstance(v, dict) and re.fullmatch(r"[A-Za-z0-9]+", str(k))}
+                               if isinstance(v, dict) and ALBUM_ID_RE.fullmatch(str(k))}
         self._watch_hits = []       # watched albums that got new files this run
         self._streams = {}
         self._save_job = None
@@ -5661,8 +5673,8 @@ class App:
         self._btn(row, "Import...", self.import_settings_file, "ghost").pack(
             side="left", padx=6)
         self._btn(row, "Reset to defaults", self.reset_settings, "ghost").pack(side="left")
-        self._muted(bf, "Export saves your settings, watchlist and queue to one file, for "
-                        "a new PC or as a backup. Your Erome login is never in it. Reset "
+        self._muted(bf, "Export saves your settings, watchlist, watched albums and queue "
+                        "to one file, for a new PC or as a backup. Your Erome login is never in it. Reset "
                         "keeps your library, login, watchlist and queue.", wrap=W).pack(
             anchor="w", pady=(4, 0))
 
@@ -6523,6 +6535,10 @@ class App:
                 self._clip_last = text or ""
             elif text and text != self._clip_last and len(text) < 500_000:
                 self._clip_last = text
+                if text.startswith(WATCH_MARKER):
+                    self.watch_album_add(text[len(WATCH_MARKER):])
+                    self._later("clip", 900, self._clip_tick)
+                    return
                 if self._take_cookie(text):
                     self._later("clip", 900, self._clip_tick)
                     return
@@ -8173,7 +8189,7 @@ class App:
         if not path:
             return
         try:
-            settings, library, watch, queue_items = read_settings_export(path)
+            settings, library, watch, queue_items, watched = read_settings_export(path)
         except ValueError as e:
             self.log(f"Nothing was imported: {e}.", "error")
             return
@@ -8181,6 +8197,9 @@ class App:
         added = [n for n in watch if n not in self.watch]
         for name in added:
             self.watch[name] = watch[name]
+        new_albums = [a for a in watched if a not in self.watched_albums]
+        for aid in new_albums:
+            self.watched_albums[aid] = watched[aid]
         before = len(self.rows)
         for item in queue_items:
             if item[0] not in self.rows:
@@ -8195,10 +8214,12 @@ class App:
         else:
             lib_note = ""
         self._refresh_watch_tree()
+        self._refresh_watched_albums()
         self._refresh_counts()
         self._save_config()
         self.log(f"Imported {len(settings)} setting(s), {len(added)} new watchlist "
-                 f"profile(s) and {len(self.rows) - before} queued album(s).{lib_note} "
+                 f"profile(s), {len(new_albums)} new watched album(s) and "
+                 f"{len(self.rows) - before} queued album(s).{lib_note} "
                  "Log in again on this PC if you use My liked albums.", "ok")
 
     def reset_settings(self):

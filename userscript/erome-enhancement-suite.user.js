@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Erome Enhancement Suite
 // @namespace    https://github.com/5dollarponyrides/eromesuite
-// @version      3.7.1
+// @version      3.8.0
 // @description  Infinite scroll, content filtering, blacklists, favorites, keyboard navigation, sorting, video player enhancements, and more.
 // @author       EES
 // @match        https://www.erome.com/*
@@ -21,7 +21,7 @@
 // ==/UserScript==
 (function () {
     'use strict';
-    const EES_VERSION = '3.7.1'; // single source of truth - header comment must match
+    const EES_VERSION = '3.8.0'; // single source of truth - header comment must match
     // =========================================================================
     // STORAGE (GM storage - persists across sessions/incognito, unlike localStorage)
     // =========================================================================
@@ -721,6 +721,9 @@
     // switched on in Erome Suite, a copied album link is queued there at once,
     // so sending an album to the downloader is one key press in the browser.
     const SUITE_COOKIE_MARKER = 'EROME-SUITE-COOKIE ';
+    // Text starting with this asks Erome Suite to WATCH the album(s) that
+    // follow: look at them again on every check for files added later.
+    const SUITE_WATCH_MARKER = 'EROME-SUITE-WATCH ';
     let hoverAlbum = null; // last card the mouse was over, for mouse-driven use
     function copyText(text) {
         try {
@@ -741,6 +744,14 @@
         toast(urls.length === 1
             ? 'Copied for Erome Suite (queued if Watch clipboard is on)'
             : `Copied ${urls.length} albums for Erome Suite`);
+    }
+    function watchInSuite(urls) {
+        urls = Array.from(new Set(urls.filter(Boolean)));
+        if (!urls.length) { toast('No album to watch'); return; }
+        if (!copyText(SUITE_WATCH_MARKER + urls.join('\n'))) { toast('Clipboard blocked, could not copy'); return; }
+        toast(urls.length === 1
+            ? 'Erome Suite will watch this album for new files (if Watch clipboard is on)'
+            : `Erome Suite will watch ${urls.length} albums for new files (if Watch clipboard is on)`);
     }
     function sendCurrentAlbumToSuite() {
         const url = canonicalAlbumUrl(location.href);
@@ -949,6 +960,7 @@
                         <tr><td>X</td><td>Block user (undo via toast)</td></tr>
                         <tr><td>D</td><td>Send album to Erome Suite (selected, or under the mouse)</td></tr>
                         <tr><td>Shift+D</td><td>Send every visible album to Erome Suite</td></tr>
+                        <tr><td>W</td><td>Erome Suite watches the album for new files (selected, or under the mouse)</td></tr>
                     </table>
                     <span class="ees-label" style="margin-top:10px">Album pages (video)</span>
                     <table class="ees-kbd-table">
@@ -957,6 +969,7 @@
                         <tr><td>R</td><td>Reset speed to 1×</td></tr>
                         <tr><td>T</td><td>Temporarily toggle filters (this album only)</td></tr>
                         <tr><td>D</td><td>Send this album to Erome Suite</td></tr>
+                        <tr><td>W</td><td>Erome Suite watches this album for new files</td></tr>
                     </table>
                 </div>
                 <!-- SECTION: Data -->
@@ -1234,6 +1247,13 @@
     GM_registerMenuCommand('⬇ Send visible albums to Erome Suite', () => {
         if (getPageType() === 'album') sendCurrentAlbumToSuite();
         else sendAlbumsToSuite(getNavAlbums());
+    });
+    GM_registerMenuCommand('👁 Watch this album in Erome Suite', () => {
+        if (getPageType() === 'album') { watchInSuite([canonicalAlbumUrl(location.href)]); return; }
+        const albums = getNavAlbums();
+        const target = (navIndex >= 0 && navIndex < albums.length) ? albums[navIndex] : null;
+        if (target) watchInSuite([albumUrlOf(target)]);
+        else toast('Open an album, or select one with J/K, then try again');
     });
     GM_registerMenuCommand('🔑 Send this login to Erome Suite', sendLoginToSuite);
     // =========================================================================
@@ -1631,7 +1651,7 @@
             if (e.ctrlKey || e.metaKey || e.altKey) return;
             if (document.getElementById('ees-overlay')?.classList.contains('ees-open')) return;
             const key = e.key.toLowerCase();
-            if (!['j', 'k', 'enter', 'v', 'f', 'x', 'd'].includes(key)) return;
+            if (!['j', 'k', 'enter', 'v', 'f', 'x', 'd', 'w'].includes(key)) return;
             const albums = getNavAlbums();
             if (!albums.length) return;
             switch (key) {
@@ -1693,6 +1713,15 @@
                         : (hoverAlbum && hoverAlbum.isConnected ? hoverAlbum : null);
                     if (!target) { toast('Select an album with J/K, or hover one, then press D'); break; }
                     sendAlbumsToSuite([target]);
+                    break;
+                }
+                case 'w': {
+                    e.preventDefault();
+                    const target = (navIndex >= 0 && navIndex < albums.length)
+                        ? albums[navIndex]
+                        : (hoverAlbum && hoverAlbum.isConnected ? hoverAlbum : null);
+                    if (!target) { toast('Select an album with J/K, or hover one, then press W'); break; }
+                    watchInSuite([albumUrlOf(target)]);
                     break;
                 }
                 case 'x': {
@@ -1952,6 +1981,12 @@
             if (e.key === 'd' || e.key === 'D') {
                 e.preventDefault();
                 sendCurrentAlbumToSuite();
+                return;
+            }
+            // W: ask Erome Suite to watch this album for files added later.
+            if (e.key === 'w' || e.key === 'W') {
+                e.preventDefault();
+                watchInSuite([canonicalAlbumUrl(location.href)]);
                 return;
             }
             const videos = Array.from(document.querySelectorAll('video'));

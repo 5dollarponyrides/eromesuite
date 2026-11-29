@@ -1,6 +1,6 @@
 name: Tests
 
-# Runs the whole test suite (about 700 checks) on every push and pull request,
+# Runs the whole test suite (about 800 checks) on every push and pull request,
 # on Linux with a virtual screen. Free for public repositories.
 on:
   push:
@@ -26,5 +26,9 @@ jobs:
           # video-cover and QR-code checks
           sudo apt-get install -y xvfb ffmpeg zbar-tools
           python -m pip install -r requirements-build.txt
+      # GitHub's runners have Node: a syntax check of the userscript, which no
+      # Python test can load
+      - name: Check the userscript parses
+        run: node --check userscript/erome-enhancement-suite.user.js
       - name: Run the tests
         run: python tests/run_all.py
