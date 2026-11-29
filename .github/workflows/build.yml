@@ -22,6 +22,14 @@ jobs:
         # offers, so the Linux build runs on older distros too.
         os: [windows-latest, macos-latest, macos-15-intel, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
+    # The last three let GitHub record which workflow run and commit built
+    # each file (a signed attestation anyone can check with
+    # `gh attestation verify`).
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -43,6 +51,10 @@ jobs:
           curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
           APPIMAGETOOL="$PWD/appimagetool" xvfb-run -a python build.py
+      - name: Record where each file was built
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/EromeSuite-*
       - uses: actions/upload-artifact@v7
         with:
           name: erome-suite-${{ matrix.os }}
@@ -63,6 +75,9 @@ jobs:
         with:
           path: out
           merge-multiple: true
+      - name: Checksums
+        working-directory: out
+        run: sha256sum EromeSuite-* > SHA256SUMS.txt && cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@v3
         with:
           files: out/*

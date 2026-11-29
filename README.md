@@ -31,6 +31,28 @@ properties) and run it. If it complains about FUSE, either install `libfuse2`
 or run it with `--appimage-extract-and-run`. The `.tar.gz` is the same app as a
 plain folder: unpack it and run `erome-suite/erome-suite`.
 
+### Checking your download
+
+Every file on the Releases page is built by this repository's own GitHub
+workflow, never on someone's PC. Two ways to check yours is untouched:
+
+- **Checksum:** each release has a `SHA256SUMS.txt`. Compare your file's line
+  with what your system prints (upper or lower case does not matter):
+  - Windows (PowerShell): `Get-FileHash EromeSuite-*.zip`
+  - Mac: `shasum -a 256 EromeSuite-*.zip`
+  - Linux: `sha256sum EromeSuite-*`
+- **Build record:** GitHub keeps a signed record of which workflow run and
+  commit built each file. With the [GitHub CLI](https://cli.github.com/)
+  installed, run this in the folder with the download:
+
+  ```
+  gh attestation verify EromeSuite-<file> --repo 5dollarponyrides/eromesuite
+  ```
+
+  It prints "Verification succeeded!" only for a file this repository built.
+  The same records are listed under
+  [Attestations](https://github.com/5dollarponyrides/eromesuite/attestations).
+
 The first launch asks where downloads should go and whether you want to log
 in. Logging in is optional: albums and profiles download without an account,
 only **My liked albums** needs one.
