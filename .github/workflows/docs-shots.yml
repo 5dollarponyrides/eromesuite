@@ -1,0 +1,33 @@
+name: Docs screenshots
+
+# Run by hand from the Actions tab: takes the screenshots used in docs/ from a
+# made-up library (tests/docs_shots.py), so they show nothing personal, and
+# attaches them to the run as a download.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shots:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb imagemagick fonts-dejavu
+          python -m pip install -r requirements-build.txt
+      - name: Take the screenshots
+        run: |
+          sudo mkdir -p /media/erome-library && sudo chown "$USER" /media/erome-library
+          xvfb-run -a -s "-screen 0 1200x860x24" python tests/docs_shots.py shots /media/erome-library
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docs-screenshots
+          path: shots/*.png
+          if-no-files-found: error

@@ -5451,7 +5451,8 @@ class App:
         f = ttk.LabelFrame(tab, text="Run on a schedule", padding=(12, 8))
         f.grid(row=3, column=0, columnspan=2, sticky="nsew", padx=5, pady=5)
         self._muted(f, "Once a day, with no window, this PC downloads whatever is new: your "
-                       "saved queue, your liked list and every watchlist profile. It uses "
+                       "saved queue, your liked list, every watchlist profile and your "
+                         "watched albums. It uses "
                        "the settings saved here, sends your notifications if any are set, and "
                        f"writes {RUN_LOG} in the library folder. The PC has to be on and "
                        "you have to be signed in at that time."
