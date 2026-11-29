@@ -163,13 +163,13 @@ check("...which downloads the new file", wait(lambda: not app._downloading() and
 pump(1.0)   # let the window take in the downloader's last messages
 
 print("=== a scheduled run while the window is open ===")
-app._save_config()
+app._save_config(); time.sleep(0.05)   # file times are coarse: keep the two writes apart
 cfg = mod.load_config(); cfg["watched_albums"].pop("WTCH0003"); cfg["watched_albums"]["WTCH0004"]["checked"] = "2999-01-01 00:00"
 mod.save_config(cfg); time.sleep(0.05)
 app._sync_from_disk(); pump(0.1)
 check("an album the run stopped watching goes here too", "WTCH0003" not in app.watched_albums)
 check("newer results from the run are taken", app.watched_albums["WTCH0004"]["checked"] == "2999-01-01 00:00")
-app.watch_album_add("https://www.erome.com/a/WTCH0001")
+app.watch_album_add("https://www.erome.com/a/WTCH0001"); time.sleep(0.05)
 cfg = mod.load_config(); mod.save_config(cfg); time.sleep(0.05)
 app._sync_from_disk()
 check("one watched here but not saved yet is kept", "WTCH0001" in app.watched_albums)
