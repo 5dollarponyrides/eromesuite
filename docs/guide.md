@@ -204,6 +204,10 @@ Settings save by themselves and apply to the next **Start**.
   separated by commas, matched in the album title and the uploader's name,
   ignoring capitals.
 
+Change a filter and press **Start**: albums it skipped, or left files out of,
+are looked at again under the new one, including finished albums still in the
+queue. Files you already have are not downloaded again.
+
 **File layout**: how folders and files are named, built from `{title}`, `{id}`,
 `{uploader}`, `{file}`, `{n}` and `{ext}`. A `/` makes a subfolder. The line
 under it shows an example. Keep `{id}` in flat layouts so albums with the same

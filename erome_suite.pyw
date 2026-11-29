@@ -423,6 +423,8 @@ COMPLETED_NAME = "completed_albums.txt"
 FAILED_NAME = "failed_urls.txt"
 DEAD_NAME = "dead_files.txt"
 FILTERED_NAME = "filtered_albums.json"
+TRIMMED_NAME = "trimmed_albums.json"   # album id -> content filter it was completed under,
+                                       # for albums the filter left some files out of
 GONE_NAME = "gone_albums.json"   # album id -> the day Erome no longer had the album
 RENAME_LOG = "rename_log.csv"
 UNDO_LOG = "undo_log.csv"
@@ -789,6 +791,10 @@ class Store:
         # content filter, so the next run can skip them without a page fetch.
         self.filtered = load_info(self.dir / FILTERED_NAME)
         self._filtered_dirty = False
+        # album_id -> filter signature, for completed albums the filter left
+        # files out of: a different filter makes them worth reading again.
+        self.trimmed = load_info(self.dir / TRIMMED_NAME)
+        self._trimmed_dirty = False
         self._files = {}
 
     def _append(self, name, line):
@@ -837,8 +843,23 @@ class Store:
             if self.filtered.pop(album_id, None) is not None:
                 self._filtered_dirty = True
 
+    def set_trimmed(self, album_id, signature):
+        with self.lock:
+            if signature is None:
+                if self.trimmed.pop(album_id, None) is not None:
+                    self._trimmed_dirty = True
+            elif self.trimmed.get(album_id) != signature:
+                self.trimmed[album_id] = signature
+                self._trimmed_dirty = True
+
     def close(self):
         with self.lock:
+            if self._trimmed_dirty:
+                try:
+                    write_json_atomic(self.dir / TRIMMED_NAME, self.trimmed)
+                except OSError:
+                    pass
+                self._trimmed_dirty = False
             for f in self._files.values():
                 try:
                     f.close()
@@ -2950,7 +2971,8 @@ class Worker(threading.Thread):
         signature = filter_signature(o)
 
         if not o["rescan"] and album_id not in o.get("rescan_ids", ()):
-            if album_id in store.completed:
+            if album_id in store.completed and \
+                    store.trimmed.get(album_id, signature) == signature:
                 self.album(album_url, "skipped", "completed earlier")
                 self.stats["albums_skipped"] += 1
                 return False
@@ -3225,6 +3247,10 @@ class Worker(threading.Thread):
 
         if counts["failed"] == 0:
             store.add_completed(album_id)
+            # remember the filter when it left files out, so changing it
+            # makes the album worth reading again
+            store.set_trimmed(album_id, signature if (type_skipped or dur_skipped
+                                                      or long_skipped) else None)
 
         # Optional: name the videos after the album now, so there is no
         # separate rename pass later. Logged to rename_log.csv like any other
@@ -4140,6 +4166,17 @@ def filter_signature(o):
     return sig if extra == (0, "", "") else sig + "|" + "|".join(str(x) for x in extra)
 
 
+def filter_changed_albums(out_dir, signature):
+    """Album ids a different content filter than this one skipped entirely,
+    or left files out of."""
+    out = set()
+    for name in (FILTERED_NAME, TRIMMED_NAME):
+        for aid, sig in load_info(Path(out_dir) / name).items():
+            if sig != signature:
+                out.add(aid)
+    return out
+
+
 def album_word_filter(o, title, uploader):
     """Why this album is skipped by the word filters, or '' when it is wanted.
     Words are matched anywhere in the title or the uploader's name."""
@@ -4239,7 +4276,8 @@ def headless_run(no_liked=False, no_watchlist=False, no_queue=False):
         return 0
 
     stop = threading.Event()
-    completed = set(read_lines(out_dir / COMPLETED_NAME))
+    completed = set(read_lines(out_dir / COMPLETED_NAME)) - filter_changed_albums(
+        out_dir, filter_signature(opts_from_config(cfg, out_dir)))
     fresh = lambda found: [u for u in found if album_id_of(u) not in completed]   # noqa: E731
     urls, problems = [], []
 
@@ -6423,7 +6461,9 @@ class App:
             self.log("A fetch is already running. Wait for it to finish.", "warn")
             return False
         root = Path(self.out_var.get().strip() or ".")
-        self._known_done = set(read_lines(root / COMPLETED_NAME))
+        # completed albums a different content filter left files out of are not done
+        self._known_done = set(read_lines(root / COMPLETED_NAME)) - filter_changed_albums(
+            root, filter_signature(self._opts(str(root))))
         self.listing = ListingJob(self.q, sources, self.cookie_var.get(),
                                   self.browser_var.get())
         self.liked_btn.configure(state="disabled")
@@ -6497,6 +6537,16 @@ class App:
             return
         eligible = RETRY_STATES | (FINISHED_STATES if self.rescan_var.get() else set())
         urls = [u for u in self.tree.get_children() if self.rows[u]["state"] in eligible]
+        # albums the content filter skipped, or left files out of, are worth
+        # another go once the filter has changed
+        refiltered = filter_changed_albums(out, filter_signature(self._opts(str(out))))
+        again = [u for u in self.tree.get_children()
+                 if self.rows[u]["state"] in FINISHED_STATES and u not in urls
+                 and album_id_of(u) in refiltered]
+        if again:
+            self.log(f"The content filter changed: {len(again)} finished album(s) in the "
+                     "queue are looked at again.", "info")
+            urls += again
         if not urls:
             messagebox.showinfo(APP_NAME, "Nothing to download. Add some albums to the "
                                           "queue first.")
