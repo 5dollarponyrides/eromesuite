@@ -82,18 +82,19 @@ each album folder. The tab scans your Library the first time you open it;
   from the first video if [ffmpeg](https://ffmpeg.org/download.html) is
   installed, else the preview Erome shows for the album.
 
-The buttons work on the selected albums, and right-click gives the same list:
+The buttons under the list work on the selected albums. The less common ones
+are under **More**, and right-click gives everything:
 
 | Button | What it does |
 |--------|--------------|
 | **Play** | Opens the album's first video in your video player |
 | **Open folder** | Shows the album's folder (double-click does the same) |
 | **Open on Erome** | Opens the album's page in your browser |
-| **Re-check for new files** | Queues the album so the downloader looks at it again, in case the uploader added files. Files you have are not downloaded again |
 | **Watch** | Adds the album to your [watched albums](#watched-albums), or removes it if it is already watched |
-| **Check if still on Erome** (right-click) | Loads the album's page to see whether Erome still has it. See [Deleted albums](#deleted-albums) |
-| **Repair missing files** | For files that are recorded but no longer on disk: forgets them and queues the album, so the next run downloads exactly what is missing. With nothing selected it repairs the whole library |
-| **Export CSV...** | Saves the list as a spreadsheet |
+| More > **Re-check for new files** | Queues the album so the downloader looks at it again, in case the uploader added files. Files you have are not downloaded again |
+| More > **Repair missing files** | For files that are recorded but no longer on disk: forgets them and queues the album, so the next run downloads exactly what is missing. With nothing selected it repairs the whole library. It also appears as an orange button whenever there is something to repair |
+| More > **Check if still on Erome** | Loads the album's page to see whether Erome still has it. See [Deleted albums](#deleted-albums) |
+| More > **Export CSV...** | Saves the list as a spreadsheet |
 
 Watched albums say "watched" in the Status column, and on their cover.
 
@@ -107,14 +108,17 @@ The app notices on its own when a download, a re-check or a watched album check
 finds the album's page gone, and when it looks up a cover for an older album.
 To check your whole library, use **Check for deleted albums** on the Tools tab
 (it loads one album page a second), or right-click albums > **Check if still on
-Erome**. If an album comes back, the mark goes away the next time it is
+Erome** (also under **More**). If an album comes back, the mark goes away the next time it is
 checked. The marks are kept in `gone_albums.json` in the Library folder.
 
 ## Watchlist
 
-![Watchlist tab](images/watchlist.png)
+The Watchlist has two parts, each on its own sub-tab, with how many are in each
+shown on the sub-tab.
 
 ### Profiles
+
+![Watchlist tab, Profiles](images/watchlist.png)
 
 Profiles you want to keep up with. Type a username or paste a profile link and
 click **Add**. **Import favourites from userscript backup...** adds every user
@@ -126,10 +130,12 @@ many albums each profile has, how many were new last time, and when it was
 checked. **Open profile** opens it in your browser.
 
 The app can check by itself every few hours while it is open, and download
-what it finds: see **In the background** under [Settings](#settings). To check
-while the app is closed, use [Running on a schedule](#running-on-a-schedule).
+what it finds: see Settings > [Background](#background). To check while the
+app is closed, use [Running on a schedule](#running-on-a-schedule).
 
 ### Watched albums
+
+![Watchlist tab, Watched albums](images/watched-albums.png)
 
 Single albums whose uploader may add more files later. Each one is looked at
 again on every watchlist check (the button, the timer in the background, and
@@ -153,7 +159,7 @@ Erome** opens its page.
 new files, the Activity log and a notification say which album and how many,
 for example "New files in watched albums: New set (3)".
 
-To keep the list from growing forever, Settings > In the background can stop
+To keep the list from growing forever, Settings > Background can stop
 watching an album after a number of days with no new files.
 
 ## Rename
@@ -171,7 +177,7 @@ on in page order for several.
 
 Renamed files are never downloaded again. To rename each album automatically as
 it finishes, turn on **Rename videos to the album title as each album
-finishes** under Settings > File layout.
+finishes** under Settings > Downloads > File layout.
 
 The **Undo** tab reverses renames, newest batch first: **Scan undo (dry run)**
 shows what would be put back, then **Undo this batch** or **Undo everything**.
@@ -180,22 +186,35 @@ shows what would be put back, then **Undo this batch** or **Undo everything**.
 
 ![Tools tab](images/tools.png)
 
+While a tool runs, a bar at the top shows what it is doing and how far it got,
+with **Cancel** to stop it. Downloads have their own Stop button.
+
+**Check your library**
+
 | Tool | What it does |
 |------|--------------|
-| **Recover lost files** | Checks every recorded file that is not on disk (failed, gone from Erome, or deleted) to see whether Erome still has it, then offers to queue what can be recovered. Writes `recovery_report.csv` |
 | **Health check** | Looks for partial downloads, leftover rename scratch files, empty files, folders without `info.json` and albums with missing files. **Delete partial downloads** clears the half-finished files |
-| **Duplicate finder** | Finds files that are byte for byte identical across albums (reuploads are common). Extra copies move to a `_duplicates` folder, never deleted, and **Put duplicates back** undoes it. Videos only unless **Include images** is on |
-| **Rebuild archive** | Rebuilds the list of downloaded files from the `info.json` files on disk. Run it if that list is lost or you moved the Library, so nothing downloads twice |
 | **Deleted albums** | Loads every album's page, one a second, and marks the albums Erome no longer has. See [Deleted albums](#deleted-albums) |
+| **Recover lost files** | Checks every recorded file that is not on disk (failed, gone from Erome, or deleted) to see whether Erome still has it, then offers to queue what can be recovered. Writes `recovery_report.csv` |
+| **Duplicate finder** | Finds files that are byte for byte identical across albums (reuploads are common). Extra copies move to a `_duplicates` folder, never deleted, and **Put duplicates back** undoes it. Videos only unless **Include images** is on |
+
+**Fix the records**
+
+| Tool | What it does |
+|------|--------------|
+| **Rebuild archive** | Rebuilds the list of downloaded files from the `info.json` files on disk. Run it if that list is lost or you moved the Library, so nothing downloads twice |
 | **Failed files** | Queues the albums behind every file that failed, and clears the list |
-| **Stop a running tool** | Cancels a long scan. Downloads have their own Stop button |
-| **Run on a schedule** | See [Running on a schedule](#running-on-a-schedule) |
+
+The daily run with no window is under Settings > [Background](#background).
 
 ## Settings
 
-![Settings tab, top](images/settings-1.png)
+Settings save by themselves and apply to the next **Start**. Pick a section on
+the left; the app remembers which one you had open.
 
-Settings save by themselves and apply to the next **Start**.
+### Downloads
+
+![Settings, Downloads](images/settings-downloads.png)
 
 **Content**
 - **Download**: everything, videos only or images only.
@@ -213,13 +232,18 @@ queue. Files you already have are not downloaded again.
 under it shows an example. Keep `{id}` in flat layouts so albums with the same
 title do not collide. An album that already has a folder keeps using it.
 
-**Notifications and appearance**: desktop notifications when downloads finish
-and when the watchlist finds something, the same messages to your phone or a
-chat (see [Notifications](#notifications)), and the colour theme.
+**Speed and politeness**: parallel downloads (1 to 4), the pause between files
+and between albums, and a speed limit. If Erome pushes back, the app waits and
+then doubles the pause between files for the rest of that run by itself.
 
-![Settings tab, bottom](images/settings-2.png)
+**Network**: a proxy, for places where Erome is blocked, for example
+`socks5://127.0.0.1:1080`. **Test** checks it.
 
-**In the background**
+### Background
+
+![Settings, Background](images/settings-background.png)
+
+**While the app is open**
 - **Keep running in the system tray** (the Dock on a Mac) when the window is
   closed.
 - **Check the watchlist every** 1 to 24 hours (0 = off), and **Download what it
@@ -227,7 +251,18 @@ chat (see [Notifications](#notifications)), and the colour theme.
 - **Stop watching an album after** a number of days with no new files
   (0 = never).
 
-**Login** (only needed for My liked albums)
+**While the app is closed**: a daily run. See
+[Running on a schedule](#running-on-a-schedule).
+
+### Notifications
+
+Desktop notifications when downloads finish and when the watchlist finds
+something, and the same messages to your phone or a chat. See
+[Notifications](#notifications).
+
+### Login
+
+Only needed for My liked albums.
 - **Log in...** opens a separate Edge, Chrome, Brave or Chromium window with
   its own profile, so it never touches your normal browsing. You log in there
   yourself, including the "I am human" check.
@@ -238,25 +273,20 @@ chat (see [Notifications](#notifications)), and the colour theme.
 - **Test login** checks it, **Forget** removes the saved login and the login
   window's profile.
 
-**Speed and politeness**: parallel downloads (1 to 4), the pause between files
-and between albums, and a speed limit. If Erome pushes back, the app waits and
-then doubles the pause between files for the rest of that run by itself.
+### App
 
-**Network**: a proxy, for places where Erome is blocked, for example
-`socks5://127.0.0.1:1080`. **Test** checks it.
-
-**Move or reset your settings**: **Export...** saves your settings, watchlist,
-watched albums and queue to one file, for a new PC or as a backup (never your
-login). **Import...** reads such a file. **Reset to defaults** keeps your
-Library, login, watchlist and queue.
-
-**Updates and help**: whether to be told about new versions, **Copy
-diagnostics...** for reporting a problem (see [Installing](install.md#reporting-a-problem)),
-and the donation window.
+- **Look**: the colour theme.
+- **Move or reset your settings**: **Export...** saves your settings,
+  watchlist, watched albums and queue to one file, for a new PC or as a backup
+  (never your login). **Import...** reads such a file. **Reset to defaults**
+  keeps your Library, login, watchlist and queue.
+- **Updates and help**: whether to be told about new versions, **Copy
+  diagnostics...** for reporting a problem (see
+  [Installing](install.md#reporting-a-problem)), and the donation window.
 
 ## Running on a schedule
 
-Tools > **Run on a schedule** makes this PC download whatever is new once a
+Settings > Background > **While the app is closed** makes this PC download whatever is new once a
 day, with no window: your saved queue, your liked list, every watchlist profile
 and your watched albums. Pick a time and click **Create or update schedule**.
 
@@ -273,7 +303,7 @@ and your watched albums. Pick a time and click **Create or update schedule**.
 
 A desktop notification can pop up when downloads finish and when the watchlist
 (or a watched album) has something new. Turn each on or off under Settings >
-Notifications and appearance.
+Notifications.
 
 To get the same messages on your phone or in a chat, put one or more addresses
 in **Phone / chat**, separated by spaces, and click **Test**:

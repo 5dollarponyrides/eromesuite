@@ -115,7 +115,7 @@ session. Anyone who has that file is logged in as you. Never send it to anyone
 and never attach it to a problem report. The same goes for the
 `erome_login_profile` folder.
 
-A settings export (Settings > Export...) carries your settings, watchlist,
+A settings export (Settings > App > Export...) carries your settings, watchlist,
 watched albums and queue to another PC. It never contains your Erome login. It
 does contain your notification addresses and proxy, which can hold passwords of
 their own, so keep exports to yourself too.
@@ -125,13 +125,13 @@ their own, so keep exports to yourself too.
 Once a day the app asks GitHub which version is the newest and shows a bar at
 the top when there is one. Nothing about you or your library is sent, and
 nothing is downloaded or installed by itself: **Get it** opens the Releases
-page. Turn it off under Settings > Updates and help.
+page. Turn it off under Settings > App.
 
 The userscript updates itself through your userscript manager.
 
 ## Reporting a problem
 
-Open **Settings > Copy diagnostics...**. It shows the text to send (version,
+Open **Settings > App > Copy diagnostics...**. It shows the text to send (version,
 system, recent errors, recent activity) before anything is copied. Your login,
 password, notification address, queue and watchlist are never in it and your
 account name is masked, but the recent activity can contain album titles and
@@ -144,7 +144,7 @@ Report problems on the
 
 ## Removing it
 
-If you used **Run on a schedule**, click **Remove** under it on the Tools tab
+If you set a daily run, click **Remove** under Settings > Background
 first. Then delete the app, and the settings folders in the table above.
 **Settings > Login > Forget** removes the saved login and the login browser
 profile without removing anything else. Your Library folder is never touched:

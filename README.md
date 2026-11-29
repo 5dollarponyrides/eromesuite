@@ -46,11 +46,11 @@ that your download really came from this repository.
   **watched albums** whose uploader may add more files later. Checked every few
   hours while the app is open, or once a day by a schedule.
 - **[Rename](docs/guide.md#rename)** videos to the album's title, with Undo.
-- **[Tools](docs/guide.md#tools)**: recover lost files, a health check, a
-  duplicate finder, and a daily run with no window.
+- **[Tools](docs/guide.md#tools)**: a health check, deleted-album check,
+  recovery of lost files and a duplicate finder.
 - **[Settings](docs/guide.md#settings)**: videos or pictures only, length and
-  keyword filters, folder layout, notifications to your desktop or phone, a
-  proxy, and moving your settings to another PC.
+  keyword filters, folder layout, a daily run with no window, notifications to
+  your desktop or phone, a proxy, and moving your settings to another PC.
 
 The full walkthrough, one tab at a time, is in the **[guide](docs/guide.md)**.
 
