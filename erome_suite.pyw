@@ -2093,10 +2093,63 @@ def ffmpeg_path():
     return shutil.which("ffmpeg")
 
 
+SAVED_COVERS_DIR = "covers"   # inside thumbnails: kept for good, never trimmed
+SAVED_COVER_WIDTH = 480
+
+
+def saved_cover_path(album_id):
+    """Where a copy of the album's Erome cover is kept, so it outlives the
+    album if Erome deletes it."""
+    safe = re.sub(r"[^A-Za-z0-9]", "", str(album_id))[:40] or "unknown"
+    return thumb_dir() / SAVED_COVERS_DIR / f"{safe}.jpg"
+
+
+def save_cover(album_id, img):
+    """Keep a copy of a cover picture (a PIL image). Never raises."""
+    try:
+        from PIL import Image
+        out = saved_cover_path(album_id)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        copy = img.convert("RGB")
+        copy.thumbnail((SAVED_COVER_WIDTH, SAVED_COVER_WIDTH), Image.LANCZOS)
+        tmp = out.with_suffix(".part")
+        copy.save(tmp, "JPEG", quality=85)
+        os.replace(tmp, out)
+        return out
+    except Exception:
+        return None
+
+
+def fetch_cover_image(url, session, timeout=20):
+    """The picture at a cover address, as a PIL image, or None."""
+    from PIL import Image
+    from io import BytesIO
+    try:
+        # Erome's file servers answer plain requests with 404; downloads
+        # always ask for a byte range, so the cover request does too
+        r = session.get(url, timeout=timeout, stream=True, headers={"Range": "bytes=0-"})
+        r.raise_for_status()
+        data = r.raw.read(8 << 20, decode_content=True)   # a cover is never this big
+        img = Image.open(BytesIO(data))
+        img.load()
+        return img
+    except Exception:
+        return None
+
+
+def keep_album_cover(album_id, url, session):
+    """At download time: save the album's cover unless a copy is already kept."""
+    if not url or saved_cover_path(album_id).is_file():
+        return None
+    img = fetch_cover_image(url, session)
+    return save_cover(album_id, img) if img is not None else None
+
+
 def cover_source(album):
     """Where this album's tile picture comes from, without fetching anything:
-    ('image', path) for a picture on disk, ('video', path) for a video a frame
-    can be taken from, ('url', address) for the cover Erome showed, or None."""
+    ('image', path) for a picture on disk or a kept copy of its Erome cover,
+    ('video', path) for a video a frame can be taken from, ('url', address)
+    for the cover Erome showed, or None."""
     folder = Path(album["folder"])
     images, videos = [], []
     for name in album.get("names") or []:
@@ -2110,6 +2163,9 @@ def cover_source(album):
         for path in videos:
             if path.is_file():
                 return "video", path
+    kept = saved_cover_path(album["id"])
+    if kept.is_file():
+        return "image", kept
     if album.get("cover_url"):
         return "url", album["cover_url"]
     return None
@@ -2242,15 +2298,10 @@ def make_thumbnail(album, session=None, timeout=20):
             img.load()
             frame.unlink()
         else:
-            session = session or bare_session()
-            # Erome's file servers answer plain requests with 404; downloads
-            # always ask for a byte range, so the cover request does too
-            r = session.get(where, timeout=timeout, stream=True,
-                            headers={"Range": "bytes=0-"})
-            r.raise_for_status()
-            data = r.raw.read(8 << 20, decode_content=True)   # a cover is never this big
-            from io import BytesIO
-            img = Image.open(BytesIO(data))
+            img = fetch_cover_image(where, session or bare_session(), timeout)
+            if img is None:
+                return None
+            save_cover(album["id"], img)     # kept, in case Erome deletes the album
         img = ImageOps.fit(img.convert("RGB"), THUMB_SIZE, Image.LANCZOS)
         img.save(tmp, "JPEG", quality=82)
         os.replace(tmp, out)
@@ -3238,6 +3289,10 @@ class Worker(threading.Thread):
             cover = ALBUM_COVERS.pop(album_id, None) or prior_info.get("cover_url")
             if cover:
                 info["cover_url"] = cover
+                if not any(Path(e.get("name") or "").suffix.lower() in IMAGE_EXT
+                           for e in entries):
+                    # no picture of its own: keep Erome's cover while it exists
+                    keep_album_cover(album_id, cover, session)
             if prior_info.get("rename_history"):
                 info["rename_history"] = prior_info["rename_history"]
             info_path.parent.mkdir(parents=True, exist_ok=True)

@@ -103,7 +103,10 @@ To keep everything beside the app instead (for example on a USB stick), put an
 empty file named `erome_suite.portable` next to the app.
 
 The cover pictures are cached in a `thumbnails` folder next to the browser
-profile. Deleting it is safe: they are made again when needed.
+profile. Its `covers` folder keeps a copy of Erome's cover for albums with no
+picture of their own, so their tiles keep a picture if Erome deletes the album.
+Everything else in `thumbnails` is safe to delete: it is made again when
+needed.
 
 ## Keep your settings file private
 

@@ -25,6 +25,9 @@ o = {"out_dir": str(lib), "media_filter": "all", "min_video_sec": 0, "rescan": F
 q = queue.Queue(); w = mod.Worker(q, [mod.album_url_for("COVR0001")], o); w.start(); w.join(60)
 info = json.loads(next(lib.glob("*COVR0001*/info.json")).read_text())
 check("info.json keeps the album's cover address", info.get("cover_url") == "https://s5.erome.com/thumbs/COVR0001.jpg", info.get("cover_url"))
+kept = mod.saved_cover_path("COVR0001")
+check("a video-only album: its cover is kept at download time", kept.is_file() and Image.open(kept).convert("RGB").getpixel((5, 5))[0] > 150, kept)
+check("kept in the app's own folder, not the library", mod.thumb_dir() in kept.parents and lib not in kept.parents)
 from bs4 import BeautifulSoup
 bad = BeautifulSoup('<meta property="og:image" content="https://evil.example/x.jpg"><video poster="/thumbs/p.jpg"></video>', "html.parser")
 check("a cover from another site is ignored (the poster on erome is used)", mod.find_cover(bad, "https://www.erome.com/a/X") == "https://www.erome.com/thumbs/p.jpg")
@@ -55,7 +58,10 @@ check("an album with a picture uses the picture", mod.cover_source(albums["PICS0
 if HAVE_FFMPEG:
     check("video only, ffmpeg installed: a frame from the video", mod.cover_source(albums["VIDS0001"])[0] == "video")
 real_ff = mod.ffmpeg_path; mod.ffmpeg_path = lambda: None
-check("video only, no ffmpeg, cover known: erome's cover", mod.cover_source(albums["COVR0001"]) == ("url", "https://s5.erome.com/thumbs/COVR0001.jpg"))
+check("video only, no ffmpeg: the cover kept at download time", mod.cover_source(albums["COVR0001"]) == ("image", mod.saved_cover_path("COVR0001")))
+kept = mod.saved_cover_path("COVR0001"); kept_bytes = kept.read_bytes(); kept.unlink()
+check("video only, no ffmpeg, no kept copy: erome's cover address", mod.cover_source(albums["COVR0001"]) == ("url", "https://s5.erome.com/thumbs/COVR0001.jpg"))
+kept.write_bytes(kept_bytes)
 check("video only, no ffmpeg, no cover: no picture", mod.cover_source(albums["VIDS0001"]) is None)
 mod.ffmpeg_path = real_ff
 check("nothing on disk and no cover: no picture", mod.cover_source(albums["NONE0001"]) is None)
@@ -119,8 +125,18 @@ check("and nothing remembered, so it is tried again", mod.looked_up_cover("BUSY0
 check("next time it works", mod.make_thumbnail(busy) is not None)
 mod.ffmpeg_path = real_ff
 
+print("=== a kept cover outlives the album ===")
+del fake.files["/s5/thumbs/COVR0001.jpg"]
+for f in mod.thumb_dir().glob("*.jpg"): f.unlink()
+mod.ffmpeg_path = lambda: None
+t = mod.make_thumbnail(albums["COVR0001"])
+px = Image.open(t).convert("RGB").getpixel((110, 80)) if t else None
+check("cover gone from Erome: the tile still has its picture", t is not None and all(abs(a - b) < 40 for a, b in zip(px, (200, 30, 30))), (t, px))
+mod.ffmpeg_path = real_ff
+check("a cover fetched for the grid is kept too", mod.saved_cover_path("OLDV0001").is_file())
 for i in range(30): (mod.thumb_dir() / f"old{i}.jpg").write_bytes(b"x")
 check("the cache trims itself", mod.trim_thumb_cache(keep=10) > 0 and len(list(mod.thumb_dir().glob("*.jpg"))) == 10)
+check("but never the kept covers", mod.saved_cover_path("COVR0001").is_file() and mod.saved_cover_path("OLDV0001").is_file())
 
 print("=== the grid ===")
 for i in range(1500):
