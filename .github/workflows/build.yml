@@ -79,8 +79,9 @@ jobs:
           archive: false
           if-no-files-found: error
 
+  # Runs every time, so the checksum file is checked on hand-started runs too;
+  # only a tag publishes a release.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -95,7 +96,15 @@ jobs:
       - name: Checksums
         working-directory: out
         run: sha256sum EromeSuite-* > SHA256SUMS.txt && cat SHA256SUMS.txt
-      - uses: softprops/action-gh-release@v3
+      - name: Show the files
+        run: ls -l out
+      - uses: actions/upload-artifact@v7
+        with:
+          path: out/SHA256SUMS.txt
+          archive: false
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
         with:
           files: out/*
           generate_release_notes: true
