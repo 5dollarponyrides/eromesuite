@@ -74,6 +74,11 @@ Firefox window and pick `firefox` under Settings > Login.
 - **Watchlist:** profiles to keep an eye on. The app can check them every few
   hours while it is open, including from the system tray, and download what is
   new.
+- **Watched albums:** single albums whose uploader may add files later. Pick
+  them in the Library (**Watch**) or paste their link on the Watchlist tab. They
+  are looked at again on every watchlist check and the scheduled run, and only
+  the new files download. The list shows each album's uploader and ID, so two
+  albums with the same title are easy to tell apart.
 - **Rename:** gives videos the album's title, and can undo it.
 - **Filters:** videos only or pictures only, shortest and longest video,
   skip albums containing certain words, or only take albums with certain words.

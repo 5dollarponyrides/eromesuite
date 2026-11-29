@@ -971,7 +971,7 @@ DEFAULT_SETTINGS = {
     "auto_rename": False, "watch_clipboard": False, "ntfy_url": "", "theme": "darkly",
     "check_updates": True, "proxy": "", "schedule_time": "03:30",
     "desktop_on_finish": True, "desktop_on_new": True, "keep_running": False,
-    "watch_every_hours": 0, "watch_auto_download": False,
+    "watch_every_hours": 0, "watch_auto_download": False, "album_watch_days": 0,
 }
 EXPORT_KIND = "erome-suite-settings"
 
@@ -1205,7 +1205,8 @@ def diagnostics(cfg, log_tail="", tk_version=""):
         f"remembered password: {'yes' if cfg.get('login_secret') else 'no'}",
         "Settings: " + ", ".join(f"{k}={cfg[k]!r}" for k in REPORT_KEYS if k in cfg),
         f"Queue: {len(cfg.get('queue') or [])} album(s). "
-        f"Watchlist: {len(cfg.get('watchlist') or {})} profile(s). "
+        f"Watchlist: {len(cfg.get('watchlist') or {})} profile(s), "
+        f"{len(cfg.get('watched_albums') or {})} watched album(s). "
         f"Notifications: {len(split_notify_urls(cfg.get('ntfy_url')))} address(es), "
         f"apprise {'installed' if apprise_available() else 'not installed'}; "
         f"tray: {'available' if Tray.available() else 'not available'}.",
@@ -2173,6 +2174,58 @@ def album_status(a):
     return "complete" + (f" ({', '.join(notes)})" if notes else "")
 
 
+# ---- watched albums: albums looked at again on every check, for new files
+WATCH_STAMP = "%Y-%m-%d %H:%M"
+ALBUM_WATCH_DAYS = ["0", "30", "60", "90", "180", "365"]
+
+
+def watch_stamp():
+    return datetime.now().strftime(WATCH_STAMP)
+
+
+def new_watched_album(title="", uploader=""):
+    return {"title": title or "", "uploader": uploader or "", "added": watch_stamp()}
+
+
+def record_album_check(info, state, text, extra, stamp=None):
+    """Update a watched album's record from the downloader's final word on it.
+    Returns how many new files it got (0 when the check failed)."""
+    new = int(extra.get("new") or 0) if state in ("done", "partial") else 0
+    for k in ("title", "uploader"):
+        if extra.get(k):
+            info[k] = extra[k]
+    stamp = stamp or watch_stamp()
+    info["checked"] = stamp
+    info["new"] = new
+    info["result"] = text
+    if new:
+        info["last_new"] = stamp
+    return new
+
+
+def expired_watched(watched, days, now=None):
+    """Album ids with no new files for more than `days` days (counted from the
+    last new files, else from when the album was added). 0 days = never."""
+    if not days or days <= 0:
+        return []
+    now = now or datetime.now()
+    out = []
+    for aid, info in watched.items():
+        since = (info or {}).get("last_new") or (info or {}).get("added")
+        try:
+            base = datetime.strptime(str(since), WATCH_STAMP)
+        except ValueError:
+            continue
+        if (now - base).days > days:
+            out.append(aid)
+    return out
+
+
+def watched_label(aid, info):
+    """How a watched album is named in messages: its title, else its id."""
+    return (info or {}).get("title") or aid
+
+
 def repair_plan(albums):
     """(archive keys to forget, album ids to reopen) for albums with missing
     files. Dead files are left alone: Erome no longer has them."""
@@ -2733,7 +2786,7 @@ class Worker(threading.Thread):
         album_id = album_id_of(album_url) or "unknown"
         signature = filter_signature(o)
 
-        if not o["rescan"]:
+        if not o["rescan"] and album_id not in o.get("rescan_ids", ()):
             if album_id in store.completed:
                 self.album(album_url, "skipped", "completed earlier")
                 self.stats["albums_skipped"] += 1
@@ -3029,7 +3082,7 @@ class Worker(threading.Thread):
             bits.append(f"{counts['failed']} FAILED")
         state = "partial" if counts["failed"] else "done"
         self.album(album_url, state, ", ".join(bits), title=title, uploader=uploader,
-                   files=total_n, folder=str(album_parent))
+                   files=total_n, folder=str(album_parent), new=counts["new"])
         if counts["failed"]:
             self.stats["albums_failed"] += 1
         else:
@@ -4073,6 +4126,26 @@ def headless_run(no_liked=False, no_watchlist=False, no_queue=False):
             cfg["watchlist"] = wl
             save_config(cfg)
 
+    # Watched albums: looked at again every run, for files added since.
+    watched = cfg.get("watched_albums") or {}
+    watched_ids = set()
+    if not no_watchlist and watched:
+        days = int(cfg.get("album_watch_days") or 0)
+        expired = set(expired_watched(watched, days))
+        if expired:
+            cfg = load_config()
+            wa = cfg.get("watched_albums") or {}
+            for aid in expired:
+                log(f"Stopped watching '{watched_label(aid, wa.get(aid))}': no new files "
+                    f"for {days} days.")
+                wa.pop(aid, None)
+            cfg["watched_albums"] = wa
+            save_config(cfg)
+        watched_ids = set(watched) - expired
+        urls += [album_url_for(aid) for aid in sorted(watched_ids)]
+        if watched_ids:
+            log(f"Watched albums: {len(watched_ids)} to look at again.")
+
     urls = list(dict.fromkeys(urls))
     title = APP_NAME
     ntfy = (cfg.get("ntfy_url") or "").strip()
@@ -4087,7 +4160,10 @@ def headless_run(no_liked=False, no_watchlist=False, no_queue=False):
 
     log(f"Downloading {len(urls)} album(s).")
     events = queue.Queue()
-    worker = Worker(events, urls, opts_from_config(cfg, out_dir))
+    opts = opts_from_config(cfg, out_dir)
+    opts["rescan_ids"] = watched_ids
+    worker = Worker(events, urls, opts)
+    checked = {}     # watched album id -> (state, text, extra)
     started = time.monotonic()
     worker.start()
     finished, done_urls = None, set()
@@ -4108,6 +4184,9 @@ def headless_run(no_liked=False, no_watchlist=False, no_queue=False):
                     "warn" if state in ("failed", "partial") else "info")
                 if state in ("done", "skipped"):
                     done_urls.add(url)
+                aid = album_id_of(url)
+                if aid in watched_ids and state not in ("queued", "stopped"):
+                    checked[aid] = (state, text, extra)
             elif kind == "done":
                 finished = item
     except KeyboardInterrupt:
@@ -4130,9 +4209,25 @@ def headless_run(no_liked=False, no_watchlist=False, no_queue=False):
         cfg["queue"] = kept
         save_config(cfg)
 
+    news = []
+    if checked:
+        cfg = load_config()
+        wa = cfg.get("watched_albums") or {}
+        stamp = watch_stamp()
+        for aid, (state, text, extra) in checked.items():
+            if aid in wa:
+                n = record_album_check(wa[aid], state, text, extra, stamp)
+                if n:
+                    news.append(f"{watched_label(aid, wa[aid])} ({n})")
+        cfg["watched_albums"] = wa
+        save_config(cfg)
+        if news:
+            log("New files in watched albums: " + ", ".join(news) + ".")
+
     if ntfy and (stats.get("files") or stats.get("failed") or problems):
         _sent, bad = send_notifications(
             ntfy, title, f"{head}: {summary}."
+            + (" New files in watched albums: " + ", ".join(news) + "." if news else "")
             + (" Also: " + "; ".join(problems) + "." if problems else ""))
         for b in bad:
             log(f"Notification not sent to {b}.", "warn")
@@ -4311,7 +4406,8 @@ def schedule_uninstall():
 # ================================================================ GUI
 FINISHED_STATES = {"done", "skipped"}
 RETRY_STATES = {"queued", "stopped", "failed", "partial"}
-LIB_FILTERS = ["All albums", "Missing files", "Complete", "Has files gone from Erome"]
+LIB_FILTERS = ["All albums", "Missing files", "Complete", "Has files gone from Erome",
+               "Watched for new files"]
 MAX_LOG_LINES = 4000
 MAX_TREE_ROWS = 3000
 
@@ -4498,6 +4594,12 @@ class LibraryGrid(ttk.Frame):
                                fill=pal.get("warn", "#f39c12"), outline="", tags="tile")
             c.create_text(x + 12, y + 16, text="missing", anchor="w", font=small,
                           fill="#000000", tags="tile")
+        if a["id"] in self.app.watched_albums:
+            w = font.measure(" watched ") + 6
+            c.create_rectangle(x + self.TW - 6 - w, y + 6, x + self.TW - 6, y + 26,
+                               fill=pal.get("info", "#3498db"), outline="", tags="tile")
+            c.create_text(x + self.TW - 6 - w + 6, y + 16, text="watched", anchor="w",
+                          font=small, fill="#ffffff", tags="tile")
         fg = "#ffffff" if chosen else pal.get("fg", "#eee")
         c.create_text(x, y + self.TH + 6, anchor="nw", tags="tile", font=font, fill=fg,
                       text=self._fit(a["title"], font, self.TW))
@@ -4651,6 +4753,10 @@ class App:
         self.plans = []
         self.undo_rows = []
         self.watch = dict(cfg.get("watchlist") or {})
+        # album id -> {title, uploader, added, checked, new, last_new, result}
+        self.watched_albums = {k: dict(v) for k, v in (cfg.get("watched_albums") or {}).items()
+                               if isinstance(v, dict) and re.fullmatch(r"[A-Za-z0-9]+", str(k))}
+        self._watch_hits = []       # watched albums that got new files this run
         self._streams = {}
         self._save_job = None
         self._lib_job = None
@@ -4685,6 +4791,8 @@ class App:
         self.tray_var = tk.BooleanVar(value=bool(cfg.get("keep_running", False)))
         self.autowatch_var = v(value=str(cfg.get("watch_every_hours", 0)))
         self.autodl_var = tk.BooleanVar(value=bool(cfg.get("watch_auto_download", False)))
+        self.album_days_var = v(value=str(cfg.get("album_watch_days", 0)))
+        self.watch_album_var = v()
         self.tray = Tray(lambda name: self.q.put(("call", self._tray_action, (name,))))
         self._hidden = False
         self._auto_check = None      # {"new": n, "names": [...]} while one runs
@@ -4738,6 +4846,7 @@ class App:
                               uploader=item[2] if len(item) > 2 else None)
         self._refresh_counts()
         self._refresh_watch_tree()
+        self._refresh_watched_albums()
         self._update_template_preview()
         self._update_login_note()
 
@@ -4749,7 +4858,7 @@ class App:
                     self.cookie_var, self.updates_var, self.maxdur_var,
                     self.skipwords_var, self.onlywords_var, self.proxy_var,
                     self.desk_done_var, self.desk_watch_var, self.tray_var,
-                    self.autowatch_var, self.autodl_var):
+                    self.autowatch_var, self.autodl_var, self.album_days_var):
             var.trace_add("write", lambda *_: self._schedule_save())
         self.layout_var.trace_add("write", lambda *_: self._update_template_preview())
         self.out_var.trace_add("write", lambda *_: self._on_library_changed())
@@ -5102,6 +5211,11 @@ class App:
         Tip(b, "Queues the selected albums and lets the downloader look at them "
                "again, in case the uploader added files. Existing files are not "
                "downloaded twice.")
+        b = self._btn(row, "Watch", self.lib_toggle_watch, "ghost")
+        b.pack(side="left", padx=(6, 0))
+        Tip(b, "Watch the selected albums for files the uploader adds later (or stop "
+               "watching them). Watched albums are listed on the Watchlist tab and "
+               "looked at again on every watchlist check.")
         b = self._btn(row, "Repair missing files", self.lib_repair, "warning")
         b.pack(side="left", padx=6)
         Tip(b, "For albums with files missing from disk: clears those files from "
@@ -5149,6 +5263,49 @@ class App:
         self._btn(row, "Remove", self.watch_remove, "ghost").pack(side="right")
         self._muted(tab, "Profiles you want to keep up with. A check lists each profile's "
                          "albums and queues only the ones you have not downloaded yet.",
+                    wrap=900).pack(anchor="w", pady=(8, 0))
+
+        # --- watched albums: single albums looked at again for added files
+        af = ttk.LabelFrame(tab, text="Watched albums", padding=(10, 8))
+        af.pack(fill="both", expand=True, pady=(12, 0))
+        top = ttk.Frame(af)
+        top.pack(fill="x", pady=(0, 6))
+        ttk.Label(top, text="Album link").pack(side="left")
+        ent = ttk.Entry(top, textvariable=self.watch_album_var, width=40)
+        ent.pack(side="left", padx=(6, 6))
+        ent.bind("<Return>", lambda e: self.watch_album_add())
+        self._btn(top, "Watch", self.watch_album_add, "primary").pack(side="left")
+        self._muted(top, "or select albums in the Library and click Watch.").pack(
+            side="left", padx=10)
+        frame, self.walb_tree = self._tree(af, [
+            ("title", "Album", 300, "w", True),
+            ("uploader", "Uploader", 140, "w", False),
+            ("id", "Album ID", 100, "center", False),
+            ("added", "Watched since", 130, "center", False),
+            ("checked", "Last checked", 130, "center", False),
+            ("last_new", "Last new files", 130, "center", False),
+        ], height=6)
+        frame.pack(fill="both", expand=True)
+        self.walb_tree.bind("<Delete>", lambda e: self.watch_album_remove())
+        self.walb_tree.bind("<Double-1>", lambda e: self.watch_album_show())
+        self.walb_tree.bind("<Button-3>", self._walb_menu)
+        row = ttk.Frame(af)
+        row.pack(fill="x", pady=(8, 0))
+        b = self._btn(row, "Check watched albums now", self.watch_album_check, "info")
+        b.pack(side="left")
+        Tip(b, "Looks at every watched album again and downloads files added since. "
+               "Files you already have are not downloaded twice.")
+        b = self._btn(row, "Show in Library", self.watch_album_show, "ghost")
+        b.pack(side="left", padx=6)
+        Tip(b, "Finds the album in the Library tab, where Covers view shows its "
+               "picture. Double-click does the same.")
+        self._btn(row, "Open on Erome", self.watch_album_open, "ghost").pack(side="left")
+        self._btn(row, "Stop watching", self.watch_album_remove, "ghost").pack(side="right")
+        self._muted(af, "Albums whose uploader may add more files later. Each one is "
+                        "looked at again whenever the watchlist is checked (by hand, every "
+                        "few hours in the background, or by the scheduled run) and only "
+                        "new files are downloaded. The album ID is the part after /a/ in "
+                        "its link, so it tells apart albums with the same title.",
                     wrap=900).pack(anchor="w", pady=(8, 0))
 
     # ------------------------------------------------------------ Rename tab
@@ -5417,6 +5574,12 @@ class App:
         ttk.Label(row, text="hours (0 = off)").pack(side="left")
         self._check(kf, "Download what it finds straight away",
                     self.autodl_var).pack(anchor="w", pady=(6, 0))
+        row = ttk.Frame(kf)
+        row.pack(fill="x", pady=(8, 0))
+        ttk.Label(row, text="Stop watching an album after").pack(side="left")
+        ttk.Combobox(row, textvariable=self.album_days_var, width=5, justify="center",
+                     values=ALBUM_WATCH_DAYS, state="readonly").pack(side="left", padx=6)
+        ttk.Label(row, text="days with no new files (0 = never)").pack(side="left")
         self._muted(kf, "Works while the app is open, including in the background. New "
                         "albums go to the queue either way. For checks while the app is "
                         "closed, use Tools > Run on a schedule.", wrap=W).pack(
@@ -5638,6 +5801,9 @@ class App:
             "check_updates": bool(self.updates_var.get()),
             "library_view": self.lib_mode_var.get(),
             "watchlist": self.watch,
+            # a copy: _sync_from_disk compares against what was last written
+            "watched_albums": {k: dict(v) for k, v in self.watched_albums.items()},
+            "album_watch_days": self._num(self.album_days_var, 0, int, 0, 3650),
             "queue": [[u, self.rows[u].get("title"), self.rows[u].get("uploader")]
                       for u in self.tree.get_children()
                       if self.rows[u]["state"] not in FINISHED_STATES],
@@ -5709,6 +5875,24 @@ class App:
                 changed = True
         if changed:
             self._refresh_watch_tree()
+
+        # Watched albums: the same rule. Albums the run stopped watching
+        # (no new files for too long) go here too.
+        disk_wa = disk.get("watched_albums") or {}
+        changed = False
+        for aid, info in disk_wa.items():
+            mine = self.watched_albums.get(aid)
+            if isinstance(info, dict) and mine is not None \
+                    and str(info.get("checked", "")) > str(mine.get("checked", "")):
+                mine.update(info)
+                changed = True
+        for aid in set(base.get("watched_albums") or {}) - set(disk_wa):
+            if aid in self.watched_albums:
+                self.watched_albums.pop(aid)
+                changed = True
+        base["watched_albums"] = disk_wa
+        if changed:
+            self._refresh_watched_albums()
 
     def _save_config(self):
         self._save_job = None
@@ -6088,6 +6272,8 @@ class App:
             "cookie": self.cookie_var.get(),
             "browser": self.browser_var.get() or "firefox",
             "auto_rename": bool(self.auto_rename_var.get()),
+            # live: albums watched while this run goes are looked at again too
+            "rescan_ids": self.watched_albums,
         }
 
     def start(self):
@@ -6186,6 +6372,12 @@ class App:
         self.root.bell()
         self.notify(f"{head}: {summary}.", desktop=self.desk_done_var.get() and not stopped,
                     remote=not stopped)
+        hits, self._watch_hits = self._watch_hits, []
+        if hits:
+            msg = "New files in watched albums: " + ", ".join(hits[:5]) \
+                + (f" and {len(hits) - 5} more" if len(hits) > 5 else "") + "."
+            self.log(msg, "ok")
+            self.notify(msg, desktop=self.desk_watch_var.get())
 
     # ------------------------------------------------------------ event pump
     def poll(self):
@@ -6214,6 +6406,13 @@ class App:
         elif kind == "album":
             _, url, state, text, extra = item
             self._set_row(url, state, text, **extra)
+            aid = album_id_of(url)
+            if aid in self.watched_albums and state not in ("active", "queued", "stopped"):
+                info = self.watched_albums[aid]
+                if record_album_check(info, state, text, extra):
+                    self._watch_hits.append(f"{watched_label(aid, info)} ({info['new']})")
+                self._refresh_watched_albums()
+                self._schedule_save()
             if state == "active" and self.tree.exists(url):
                 self.tree.see(url)
             if state != "active":
@@ -6382,6 +6581,8 @@ class App:
                 continue
             if mode == LIB_FILTERS[3] and not a["dead"]:
                 continue
+            if mode == LIB_FILTERS[4] and a["id"] not in self.watched_albums:
+                continue
             if needle and needle not in a["title"].lower() \
                     and needle not in a["uploader"].lower() and needle not in a["id"].lower():
                 continue
@@ -6406,7 +6607,7 @@ class App:
             tag = "missing" if a["missing"] else ("muted" if a["dead"] or a["dup"] else "queued")
             tree.insert("", "end", iid=str(i), tags=(tag,), values=(
                 a["title"], a["uploader"], files, fmt_bytes(a["size"]), a["date"],
-                album_status(a)))
+                album_status(a) + ("  ·  watched" if a["id"] in self.watched_albums else "")))
         total_size = sum(a["size"] for a in view)
         total_files = sum(a["present"] for a in view)
         missing = sum(len(a["missing"]) for a in view)
@@ -6469,8 +6670,32 @@ class App:
             ("Copy link", lambda: self._copy("\n".join(a["url"] for a in sel))),
             None,
             ("Re-check for new files", self.lib_recheck),
+            ("Stop watching for new files" if all(a["id"] in self.watched_albums for a in sel)
+             else "Watch for new files", self.lib_toggle_watch),
             ("Repair missing files", self.lib_repair),
         ])
+
+    def lib_toggle_watch(self):
+        """Watch the selected albums, or stop watching them if all already are."""
+        sel = self._lib_selected()
+        if not sel:
+            messagebox.showinfo(APP_NAME, "Select one or more albums first.")
+            return
+        if all(a["id"] in self.watched_albums for a in sel):
+            for a in sel:
+                self.watched_albums.pop(a["id"], None)
+            self.log(f"Stopped watching {len(sel)} album(s).", "ok")
+        else:
+            added = 0
+            for a in sel:
+                if a["id"] not in self.watched_albums:
+                    self.watched_albums[a["id"]] = new_watched_album(a["title"], a["uploader"])
+                    added += 1
+            self.log(f"Watching {added} album(s) for new files. They are looked at again "
+                     f"on every watchlist check (Watchlist tab).", "ok")
+        self._refresh_watched_albums()
+        self._render_library()
+        self._schedule_save()
 
     def lib_recheck(self):
         sel = self._lib_selected()
@@ -6598,6 +6823,117 @@ class App:
             return
         self._start_listing([{"kind": "watch", "name": n, "url": f"{BASE}/{n}"}
                              for n in names])
+
+    # ------------------------------------------------------------ watched albums
+    def _refresh_watched_albums(self):
+        tree = self.walb_tree
+        tree.delete(*tree.get_children())
+        order = sorted(self.watched_albums.items(),
+                       key=lambda kv: (kv[1].get("title") or kv[0]).lower())
+        for aid, info in order:
+            tree.insert("", "end", iid=aid, values=(
+                info.get("title") or "(not checked yet)", info.get("uploader", ""), aid,
+                info.get("added", ""), info.get("checked", "never"),
+                info.get("last_new", "")), tags=("done",) if info.get("new") else ())
+
+    def _walb_menu(self, event):
+        iid = self.walb_tree.identify_row(event.y)
+        if iid and iid not in self.walb_tree.selection():
+            self.walb_tree.selection_set(iid)
+        if not self.walb_tree.selection():
+            return
+        self._popup(event, [
+            ("Show in Library", self.watch_album_show),
+            ("Open on Erome", self.watch_album_open),
+            ("Copy link", lambda: self._copy("\n".join(
+                album_url_for(a) for a in self.walb_tree.selection()))),
+            None,
+            ("Stop watching", self.watch_album_remove),
+        ])
+
+    def watch_album_add(self, text=None):
+        raw = self.watch_album_var.get() if text is None else text
+        ids = list(dict.fromkeys(
+            album_id_of(t) for t in re.split(r"[\s,]+", raw.strip()) if album_id_of(t)))
+        if not ids:
+            if raw.strip():
+                self.log("Paste an album link (https://www.erome.com/a/...) to watch it.",
+                         "warn")
+            return 0
+        known = {a["id"]: a for a in self.lib_albums}
+        added = 0
+        for aid in ids:
+            if aid not in self.watched_albums:
+                a = known.get(aid) or {}
+                self.watched_albums[aid] = new_watched_album(a.get("title"), a.get("uploader"))
+                added += 1
+        if text is None:
+            self.watch_album_var.set("")
+        self._refresh_watched_albums()
+        if self.lib_albums:
+            self._render_library()
+        self._schedule_save()
+        self.log(f"Watching {added} more album(s) for new files." if added
+                 else "Already watching that album.", "ok" if added else "dim")
+        return added
+
+    def watch_album_remove(self):
+        sel = list(self.walb_tree.selection())
+        for aid in sel:
+            self.watched_albums.pop(aid, None)
+        if sel:
+            self._refresh_watched_albums()
+            if self.lib_albums:
+                self._render_library()
+            self._schedule_save()
+
+    def watch_album_open(self):
+        for aid in list(self.walb_tree.selection())[:5]:
+            webbrowser.open(album_url_for(aid))
+
+    def watch_album_show(self):
+        sel = list(self.walb_tree.selection())
+        if not sel:
+            messagebox.showinfo(APP_NAME, "Select an album first.")
+            return
+        self.lib_filter_var.set(LIB_FILTERS[0])
+        self.lib_search_var.set(sel[0])      # the id is unique; titles may not be
+        self.nb.select(self.tab_library)
+        if self._lib_job:    # the search box queued a render that would drop the selection
+            self.root.after_cancel(self._lib_job)
+        if self.lib_albums:
+            self._render_library()
+            kids = self.lib_tree.get_children()
+            if kids:
+                self.lib_tree.selection_set(kids[0])
+                self.lib_tree.see(kids[0])
+                self.lib_grid._select({0})
+        else:
+            self.refresh_library()
+
+    def queue_watched_albums(self):
+        """Put every watched album in the queue (stopping the ones past the
+        'no new files for N days' limit first). Returns how many are queued."""
+        days = self._num(self.album_days_var, 0, int, 0, 3650)
+        for aid in expired_watched(self.watched_albums, days):
+            info = self.watched_albums.pop(aid)
+            self.log(f"Stopped watching '{watched_label(aid, info)}': no new files for "
+                     f"{days} days.", "dim")
+        self._refresh_watched_albums()
+        self._schedule_save()
+        return self.add_urls([album_url_for(aid) for aid in sorted(self.watched_albums)])
+
+    def watch_album_check(self):
+        if not self.watched_albums:
+            messagebox.showinfo(APP_NAME, "Watch an album first: paste its link above, or "
+                                          "select it in the Library and click Watch.")
+            return
+        n = self.queue_watched_albums()
+        if self._downloading():
+            self.log(f"{n} watched album(s) added to the running download.", "ok")
+        else:
+            self.log(f"Looking at {len(self.watched_albums)} watched album(s) again.", "ok")
+            self.start()
 
     # ------------------------------------------------------------ rename
     def _fill_plan(self, tree, plan, root):
@@ -7587,8 +7923,9 @@ class App:
         """The watchlist check that runs by itself every N hours (or from the
         tray menu). Quietly does nothing when it is not due or is busy."""
         every = self._num(self.autowatch_var, 0, int, 0, 168)
-        if not self.watch or (not force and not every):
-            if force and not self.watch:
+        anything = bool(self.watch or self.watched_albums)
+        if not anything or (not force and not every):
+            if force and not anything:
                 self.log("The watchlist is empty.", "warn")
             return False
         try:
@@ -7600,18 +7937,33 @@ class App:
         if self.listing and self.listing.is_alive():
             return False
         self._auto_check = {"new": 0, "names": []}
-        if not self._start_listing([{"kind": "watch", "name": n, "url": f"{BASE}/{n}"}
-                                    for n in sorted(self.watch, key=str.lower)]):
+        if self.watch and not self._start_listing(
+                [{"kind": "watch", "name": n, "url": f"{BASE}/{n}"}
+                 for n in sorted(self.watch, key=str.lower)]):
             self._auto_check = None
             return False
         self.cfg["watch_auto_at"] = int(time.time())
         self._schedule_save()
         self.log("Checking the watchlist" + (" (automatic)." if not force else "."), "dim")
+        if not self.watch:     # only watched albums: nothing to list first
+            self._auto_check_done()
         return True
 
     def _auto_check_done(self):
         found, self._auto_check = self._auto_check, None
-        if found is None or not found["new"]:
+        if found is None:
+            return
+        rechecks = self.queue_watched_albums() if self.watched_albums else 0
+        if not found["new"]:
+            if rechecks:
+                starting = (self.autodl_var.get() and not self._downloading()
+                            and not (self.task and self.task.is_alive())
+                            and bool(self.out_var.get().strip())
+                            and not foreign_run(self.out_var.get().strip()))
+                self.log(f"{rechecks} watched album(s) queued to look at again."
+                         + (" Starting." if starting else ""), "dim")
+                if starting:
+                    self.start()
             return
         names = ", ".join(found["names"][:4]) + (" and more" if len(found["names"]) > 4 else "")
         # only start when nothing could make start() stop to ask a question,
@@ -7776,7 +8128,7 @@ class App:
                 "proxy": self.proxy_var, "schedule_time": self.sched_var,
                 "desktop_on_finish": self.desk_done_var, "desktop_on_new": self.desk_watch_var,
                 "keep_running": self.tray_var, "watch_every_hours": self.autowatch_var,
-                "watch_auto_download": self.autodl_var}
+                "watch_auto_download": self.autodl_var, "album_watch_days": self.album_days_var}
 
     def _apply_settings(self, settings):
         """Put a set of settings into the window, then save them."""
