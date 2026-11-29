@@ -2105,10 +2105,85 @@ def thumb_key(album, source):
     return f"{safe_id}_{digest}.jpg"
 
 
+COVER_CACHE_NAME = "covers.json"   # album id -> cover address looked up, "" = none
+COVER_LOOKUP_GAP = 1.0             # seconds between album page loads for covers
+_cover_lock = threading.Lock()
+_cover_cache = None
+_cover_last = [0.0]
+
+
+def _cover_cache_path():
+    return thumb_dir() / COVER_CACHE_NAME
+
+
+def looked_up_cover(album_id):
+    """The cover address found earlier on the album's page: a string ("" when
+    the page had none or is gone), or None when it was never looked up."""
+    global _cover_cache
+    with _cover_lock:
+        if _cover_cache is None:
+            try:
+                data = json.loads(_cover_cache_path().read_text(encoding="utf-8"))
+                _cover_cache = {k: v for k, v in data.items()
+                                if isinstance(k, str) and isinstance(v, str)}
+            except (OSError, ValueError, AttributeError):
+                _cover_cache = {}
+        return _cover_cache.get(album_id)
+
+
+def remember_cover(album_id, url):
+    looked_up_cover(album_id)          # loads the cache
+    with _cover_lock:
+        _cover_cache[album_id] = url
+        try:
+            _cover_cache_path().parent.mkdir(parents=True, exist_ok=True)
+            write_json_atomic(_cover_cache_path(), _cover_cache)
+        except OSError:
+            pass
+
+
+def look_up_cover(album, session, timeout=20):
+    """For albums downloaded before the app kept Erome's cover address (5.4.0
+    and older), with only videos on disk and no ffmpeg: load the album page
+    once and keep the cover it shows. A missing page is remembered so it is
+    not asked again; a network problem is tried again next time."""
+    aid = album["id"]
+    known = looked_up_cover(aid)
+    if known is not None:
+        return known or None
+    with _cover_lock:                  # one page at a time, spaced out
+        wait = _cover_last[0] + COVER_LOOKUP_GAP - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _cover_last[0] = time.monotonic()
+    url = album.get("url") or album_url_for(aid)
+    try:
+        r = session.get(url, timeout=timeout)
+    except Exception:
+        return None
+    if r.status_code in (404, 410):
+        remember_cover(aid, "")
+        return None
+    if r.status_code != 200:
+        return None
+    cover = find_cover(BeautifulSoup(r.text, "html.parser"), url) or ""
+    remember_cover(aid, cover)
+    return cover or None
+
+
 def make_thumbnail(album, session=None, timeout=20):
     """Path of a cached JPEG thumbnail for this album, or None when there is
     no picture to make one from. Runs on a background thread."""
     source = cover_source(album)
+    if not source and album.get("names"):
+        known = looked_up_cover(album["id"])
+        if known:
+            source = ("url", known)
+        elif known is None:
+            session = session or bare_session()
+            found = look_up_cover(album, session, timeout)
+            if found:
+                source = ("url", found)
     if not source:
         return None
     out = thumb_dir() / thumb_key(album, source)

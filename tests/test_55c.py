@@ -82,6 +82,43 @@ check("the picture changes: a new thumbnail", mod.make_thumbnail(albums["PICS000
 check("no picture: None, no crash", mod.make_thumbnail(albums["NONE0001"]) is None)
 fake.files["/s5/thumbs/broken.jpg"] = b"not an image"
 check("a broken cover download: None, no crash", mod.make_thumbnail(dict(albums["NONE0001"], cover_url="https://s5.erome.com/thumbs/broken.jpg")) is None)
+
+print("=== albums from before covers were kept: looked up on the album page ===")
+mod.COVER_LOOKUP_GAP = 0
+mod.ffmpeg_path = lambda: None
+fake.files["/s5/thumbs/OLDV0001.jpg"] = jpeg((240, 140, 0))
+page = fake.album_html("Old album", "someone", videos=[{"sources": [("https://v5.erome.com/900/OLDV0001/o_720p.mp4", 720)], "duration": "1:00"}])
+fake.pages["/www/a/OLDV0001"] = page.replace("<html>", '<html><head><meta property="og:image" content="https://s5.erome.com/thumbs/OLDV0001.jpg"></head>')
+make_album("OLDV0001", "Old album", [("o.mp4", os.urandom(500))])
+make_album("GONE0001", "Deleted on Erome", [("g.mp4", os.urandom(500))])
+albums = {a["id"]: a for a in mod.scan_library(lib)}
+check("old video-only album: no cover on disk", mod.cover_source(albums["OLDV0001"]) is None)
+fake.hits.clear()
+t = mod.make_thumbnail(albums["OLDV0001"])
+px = Image.open(t).convert("RGB").getpixel((110, 80)) if t else None
+check("old video-only album: the cover from its Erome page", t is not None and all(abs(a - b) < 40 for a, b in zip(px, (240, 140, 0))), (t, px))
+check("the page address is remembered", mod.looked_up_cover("OLDV0001") == "https://s5.erome.com/thumbs/OLDV0001.jpg")
+mod._cover_cache = None
+check("remembered across restarts", mod.looked_up_cover("OLDV0001") == "https://s5.erome.com/thumbs/OLDV0001.jpg")
+(mod.thumb_dir() / mod.thumb_key(albums["OLDV0001"], ("url", "https://s5.erome.com/thumbs/OLDV0001.jpg"))).unlink()
+fake.hits.clear()
+check("made again later without loading the page", mod.make_thumbnail(albums["OLDV0001"]) and not any("/a/OLDV0001" in h for h in map(str, fake.hits)), fake.hits)
+fake.hits.clear()
+check("album gone from Erome: no picture", mod.make_thumbnail(albums["GONE0001"]) is None)
+check("a gone album is remembered as having none", mod.looked_up_cover("GONE0001") == "")
+fake.hits.clear()
+mod.make_thumbnail(albums["GONE0001"])
+check("and its page is not asked for again", not any("/a/GONE0001" in h for h in map(str, fake.hits)), fake.hits)
+make_album("BUSY0001", "Erome busy", [("b.mp4", os.urandom(500))])
+fake.pages["/www/a/BUSY0001"] = fake.pages["/www/a/OLDV0001"].replace("OLDV0001", "BUSY0001")
+fake.files["/s5/thumbs/BUSY0001.jpg"] = jpeg((0, 200, 200))
+fake.behave["/www/a/BUSY0001"] = ["throttle"]
+busy = {a["id"]: a for a in mod.scan_library(lib)}["BUSY0001"]
+check("Erome says slow down: no picture this time", mod.make_thumbnail(busy) is None)
+check("and nothing remembered, so it is tried again", mod.looked_up_cover("BUSY0001") is None)
+check("next time it works", mod.make_thumbnail(busy) is not None)
+mod.ffmpeg_path = real_ff
+
 for i in range(30): (mod.thumb_dir() / f"old{i}.jpg").write_bytes(b"x")
 check("the cache trims itself", mod.trim_thumb_cache(keep=10) > 0 and len(list(mod.thumb_dir().glob("*.jpg"))) == 10)
 
