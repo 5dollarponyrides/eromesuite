@@ -157,20 +157,27 @@ app.lib_mode_var.set("list"); app._lib_mode_changed()
 
 # --- Watchlist and watched albums
 app.nb.select(2); app.watch_tree.selection_set("nightowl")
-app.walb_tree.selection_set("NEWS1111")
 shot("watchlist.png")
+app.watch_nb.select(app.watch_albums_tab); app.walb_tree.selection_set("NEWS1111")
+shot("watched-albums.png")
+app.watch_nb.select(app.watch_profiles_tab)
 
 # --- Rename: a dry run on the made-up library
 app.nb.select(3); app.do_scan()
 wait(lambda: app.plans, 20)
 shot("rename.png")
 
-# --- Tools
+# --- Tools, and (for review only, not used in the docs) a tool running
 app.nb.select(4); shot("tools.png")
+app.task_name = "Check for deleted albums"; app.task_bar.grid()
+app.task_lbl.configure(text="Running: Check for deleted albums, checked 126 of 895")
+app.task_prog.configure(mode="determinate", maximum=895, value=126)
+shot("review-tools-running.png")
+app.task_bar.grid_remove()
 
-# --- Settings, top and bottom
-app.nb.select(5); shot("settings-1.png")
-app._scroll_areas[-1].canvas.yview_moveto(1.0); shot("settings-2.png")
+# --- Settings, one section at a time
+for page in mod.SETTINGS_PAGES:
+    app.show_settings(page); shot(f"settings-{page.lower()}.png")
 
 root.destroy()
 print("done")

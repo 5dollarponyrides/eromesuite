@@ -46,7 +46,7 @@ New in 5.1
              account; with it, an expired session renews itself.
   Schedule   erome_suite.pyw --run does a routine top-up with no window: the
              saved queue, new albums from your liked list, new albums from
-             the watchlist. Tools > Run on a schedule creates the Windows
+             the watchlist. Settings > Background > daily run creates the Windows
              scheduled task for you. Progress goes to erome_suite_run.log.
              Flags: --no-liked  --no-watchlist  --no-queue
   Speed      Re-scans no longer wait the full album delay after albums that
@@ -4667,6 +4667,7 @@ FINISHED_STATES = {"done", "skipped"}
 RETRY_STATES = {"queued", "stopped", "failed", "partial"}
 LIB_FILTERS = ["All albums", "Missing files", "Complete", "Has files gone from Erome",
                "Watched for new files", "Deleted from Erome"]
+SETTINGS_PAGES = ["Downloads", "Background", "Notifications", "Login", "App"]
 # Library sort menu: label, column, largest/latest first
 LIB_SORTS = [
     ("Newest first", "date", True),
@@ -5101,6 +5102,8 @@ class App:
         self.watch_entry_var = v()
         self.dup_images_var = tk.BooleanVar(value=False)
         self.sched_var = v(value=cfg.get("schedule_time") or "03:30")
+        page = cfg.get("settings_page")
+        self.settings_page_var = v(value=page if page in SETTINGS_PAGES else SETTINGS_PAGES[0])
         self.updates_var = tk.BooleanVar(value=bool(cfg.get("check_updates", True)))
         self._banner = None
         self._diag_win = None
@@ -5176,7 +5179,7 @@ class App:
     def _crash_notice(self, summary):
         """Called from whichever thread failed, once per distinct error."""
         self.post(f"Something went wrong: {summary}. The details were saved. To report "
-                  "it, use Settings > Copy diagnostics.", "error")
+                  "it, use Settings > App > Copy diagnostics.", "error")
 
     def _sane_geometry(self, saved):
         """The saved size and position, unless it would open off-screen (a
@@ -5500,35 +5503,38 @@ class App:
         row.pack(fill="x", pady=(10, 0))
         self._btn(row, "Play", self.lib_play, "ghost").pack(side="left")
         self._btn(row, "Open folder", self.lib_open_folder, "ghost").pack(side="left", padx=6)
-        self._btn(row, "Open on Erome", self.lib_open_page, "ghost").pack(side="left", padx=(0, 6))
-        b = self._btn(row, "Re-check for new files", self.lib_recheck, "info-outline")
-        b.pack(side="left")
-        Tip(b, "Queues the selected albums and lets the downloader look at them "
-               "again, in case the uploader added files. Existing files are not "
-               "downloaded twice.")
+        self._btn(row, "Open on Erome", self.lib_open_page, "ghost").pack(side="left")
         b = self._btn(row, "Watch", self.lib_toggle_watch, "ghost")
-        b.pack(side="left", padx=(6, 0))
+        b.pack(side="left", padx=6)
         Tip(b, "Watch the selected albums for files the uploader adds later (or stop "
                "watching them). Watched albums are listed on the Watchlist tab and "
                "looked at again on every watchlist check.")
-        b = self._btn(row, "Repair missing files", self.lib_repair, "warning")
-        b.pack(side="left", padx=6)
-        Tip(b, "For albums with files missing from disk: clears those files from "
-               "the archive and queues the albums, so the next run downloads "
-               "exactly what is missing. Works on the selection, or on every "
-               "album with missing files if nothing is selected.")
-        self._btn(row, "Export CSV...", self.lib_export, "ghost").pack(side="right")
+        self.lib_more_btn = self._btn(row, "More \u25be", self._lib_more, "ghost")
+        self.lib_more_btn.pack(side="left")
+        Tip(self.lib_more_btn, "Re-check for new files, repair missing files, check if "
+                               "still on Erome, export the list.")
+        # only shown when there is something to repair
+        self.lib_repair_btn = self._btn(row, "Repair missing files", self.lib_repair, "warning")
+        Tip(self.lib_repair_btn, "For albums with files missing from disk: clears those "
+                                 "files from the archive and queues the albums, so the next "
+                                 "run downloads exactly what is missing. Works on the "
+                                 "selection, or on every album with missing files if nothing "
+                                 "is selected.")
+        self.lib_tree.bind("<<TreeviewSelect>>", lambda e: self._lib_update_repair(), add="+")
 
     # ------------------------------------------------------------ Watchlist tab
     def _build_watch_tab(self):
         tab = ttk.Frame(self.nb, padding=(12, 10))
         self.nb.add(tab, text="  Watchlist  ")
 
-        # Two sections that share the height. In each, the buttons and the
-        # note are packed first (at the bottom), so on a short window it is
-        # the list that gets shorter, never the buttons that disappear.
-        pf = ttk.LabelFrame(tab, text="Profiles", padding=(10, 8))
-        pf.pack(fill="both", expand=True)
+        # Two sub-tabs, each list with the full height. In each, the buttons
+        # and the note are packed first (at the bottom), so on a short window
+        # it is the list that gets shorter, never the buttons that disappear.
+        self.watch_nb = ttk.Notebook(tab)
+        self.watch_nb.pack(fill="both", expand=True)
+        pf = ttk.Frame(self.watch_nb, padding=(8, 10))
+        self.watch_nb.add(pf, text="  Profiles  ")
+        self.watch_profiles_tab = pf
         top = ttk.Frame(pf)
         top.pack(side="top", fill="x", pady=(0, 6))
         ttk.Label(top, text="Profile").pack(side="left")
@@ -5558,14 +5564,15 @@ class App:
             ("known", "Albums on profile", 140, "center", False),
             ("new", "New last check", 130, "center", False),
             ("checked", "Last checked", 170, "center", False),
-        ], height=4)
+        ], height=8)
         frame.pack(side="top", fill="both", expand=True)
         self.watch_tree.bind("<Delete>", lambda e: self.watch_remove())
         self.watch_tree.bind("<Double-1>", lambda e: self.watch_open())
 
         # --- watched albums: single albums looked at again for added files
-        af = ttk.LabelFrame(tab, text="Watched albums", padding=(10, 8))
-        af.pack(fill="both", expand=True, pady=(10, 0))
+        af = ttk.Frame(self.watch_nb, padding=(8, 10))
+        self.watch_nb.add(af, text="  Watched albums  ")
+        self.watch_albums_tab = af
         top = ttk.Frame(af)
         top.pack(side="top", fill="x", pady=(0, 6))
         ttk.Label(top, text="Album link").pack(side="left")
@@ -5599,7 +5606,7 @@ class App:
             ("added", "Watched since", 150, "center", False),
             ("checked", "Last checked", 150, "center", False),
             ("last_new", "Last new files", 150, "center", False),
-        ], height=4)
+        ], height=8)
         frame.pack(side="top", fill="both", expand=True)
         self.walb_tree.bind("<Delete>", lambda e: self.watch_album_remove())
         self.walb_tree.bind("<Double-1>", lambda e: self.watch_album_show())
@@ -5688,6 +5695,20 @@ class App:
         tab.columnconfigure(0, weight=1, uniform="tools")
         tab.columnconfigure(1, weight=1, uniform="tools")
 
+        # shown only while a tool runs
+        bar = self.task_bar = ttk.Frame(tab, padding=(4, 0, 4, 6))
+        bar.grid(row=0, column=0, columnspan=2, sticky="ew", padx=5)
+        self.task_lbl = ttk.Label(bar, text="No tool running.")
+        self.task_lbl.pack(side="left")
+        self._btn(bar, "Cancel", self.cancel_task, "ghost").pack(side="right")
+        self.task_prog = ttk.Progressbar(bar, mode="indeterminate")
+        self.task_prog.pack(side="left", fill="x", expand=True, padx=12)
+        bar.grid_remove()
+
+        def heading(r, text):
+            _s(ttk.Label(tab, text=text), "H2.TLabel").grid(
+                row=r, column=0, columnspan=2, sticky="w", padx=5, pady=(8 if r else 0, 0))
+
         def card(r, c, title, desc):
             f = ttk.LabelFrame(tab, text=title, padding=(12, 8))
             f.grid(row=r, column=c, sticky="nsew", padx=5, pady=5)
@@ -5696,14 +5717,8 @@ class App:
             row.pack(anchor="w", pady=(8, 0), fill="x")
             return row
 
-        row = card(0, 0, "Recover lost files",
-                   "Probes every recorded file that is not on disk (failed, marked gone, "
-                   "or deleted) to see whether Erome still has it, then offers to queue "
-                   "what can be recovered. Writes recovery_report.csv.")
-        self.recover_btn = self._btn(row, "Check recoverable", self.check_recoverable, "warning")
-        self.recover_btn.pack(side="left")
-
-        row = card(0, 1, "Health check",
+        heading(1, "Check your library")
+        row = card(2, 0, "Health check",
                    "Looks for partial downloads, leftover rename scratch files, empty "
                    "files, folders without info.json and albums with missing files, and "
                    "reports what it finds in the activity log.")
@@ -5711,7 +5726,20 @@ class App:
         self._btn(row, "Delete partial downloads", self.clean_parts,
                   "danger-outline").pack(side="left", padx=6)
 
-        row = card(1, 0, "Duplicate finder",
+        row = card(2, 1, "Deleted albums",
+                   "Loads every album's page, one a second, to see which ones Erome no "
+                   "longer has. They get a \"deleted from Erome\" mark in the Library. "
+                   "Your copies are not touched.")
+        self._btn(row, "Check for deleted albums", self.check_gone_all, "info").pack(side="left")
+
+        row = card(3, 0, "Recover lost files",
+                   "Checks every recorded file that is not on disk (failed, gone from "
+                   "Erome, or deleted) to see whether Erome still has it, then offers to "
+                   "queue what can be recovered. Writes recovery_report.csv.")
+        self.recover_btn = self._btn(row, "Check recoverable", self.check_recoverable, "info")
+        self.recover_btn.pack(side="left")
+
+        row = card(3, 1, "Duplicate finder",
                    "Finds byte-identical files across albums (reuploads are common). Extra "
                    "copies are moved to a _duplicates folder, never deleted, and can be "
                    "put back.")
@@ -5720,32 +5748,45 @@ class App:
                   "ghost").pack(side="left", padx=6)
         self._check(row, "Include images", self.dup_images_var).pack(side="left", padx=6)
 
-        row = card(1, 1, "Rebuild archive",
+        heading(4, "Fix the records")
+        row = card(5, 0, "Rebuild archive",
                    f"Regenerates {ARCHIVE_NAME} from the info.json files on disk. Run it "
                    "if the archive is lost or you move the library, so nothing downloads "
                    "twice.")
-        self._btn(row, "Rebuild from info.json", self.do_rebuild, "primary").pack(side="left")
+        self._btn(row, "Rebuild from info.json", self.do_rebuild, "info-outline").pack(side="left")
 
-        row = card(2, 0, "Failed files",
+        row = card(5, 1, "Failed files",
                    f"Queues the albums behind every entry in {FAILED_NAME} and clears the "
                    "list. Files that already arrived are skipped.")
-        self._btn(row, "Requeue failed", self.requeue_failed, "warning-outline").pack(side="left")
+        self._btn(row, "Requeue failed", self.requeue_failed, "info-outline").pack(side="left")
 
-        row = card(2, 1, "Deleted albums",
-                   "Loads every album's page, one a second, to see which ones Erome no "
-                   "longer has. They get a \"deleted from Erome\" mark in the Library. "
-                   "Your copies are not touched.")
-        self._btn(row, "Check for deleted albums", self.check_gone_all, "info").pack(side="left")
+        self._muted(tab, "Looking for the daily run? It is under Settings > Background.",
+                    wrap=900).grid(row=6, column=0, columnspan=2, sticky="w", padx=5,
+                                   pady=(8, 0))
 
-        row = card(3, 0, "Stop a running tool",
-                   "Scans can take a while on a large library. This cancels whichever "
-                   "tool is running. Downloads have their own Stop button.")
-        self.task_lbl = _s(ttk.Label(row, text="No tool running."), "Muted.TLabel")
-        self._btn(row, "Cancel tool", self.cancel_task, "ghost").pack(side="left")
-        self.task_lbl.pack(side="left", padx=10)
+    def _settings_page_changed(self, scroll=True):
+        want = self.settings_page_var.get()
+        if want not in self.settings_pages:
+            want = SETTINGS_PAGES[0]
+            self.settings_page_var.set(want)
+        for name, page in self.settings_pages.items():
+            if name == want:
+                page.grid()
+            else:
+                page.grid_remove()
+        if scroll:
+            self.settings_area.canvas.yview_moveto(0)
+            self.cfg["settings_page"] = want
+            self._schedule_save()
 
-        f = ttk.LabelFrame(tab, text="Run on a schedule", padding=(12, 8))
-        f.grid(row=4, column=0, columnspan=2, sticky="nsew", padx=5, pady=5)
+    def show_settings(self, page):
+        """Open the Settings tab on one of its sections."""
+        self.settings_page_var.set(page)
+        self._settings_page_changed()
+        self.nb.select(self.settings_area)
+
+    def _build_schedule(self, f, W):
+        """Run on a schedule, built into a Settings frame."""
         self._muted(f, "Once a day, with no window, this PC downloads whatever is new: your "
                        "saved queue, your liked list, every watchlist profile and your "
                        "watched albums. It uses "
@@ -5755,7 +5796,7 @@ class App:
                        + ("" if sys.platform.startswith("win") else
                           " Uses launchd." if sys.platform == "darwin" else
                           " Uses a systemd timer, or cron where there is no systemd."),
-                    wrap=920).pack(anchor="w", fill="x")
+                    wrap=W).pack(anchor="w", fill="x")
         row = ttk.Frame(f)
         row.pack(anchor="w", pady=(8, 0), fill="x")
         ttk.Label(row, text="Every day at").pack(side="left")
@@ -5763,27 +5804,52 @@ class App:
             side="left", padx=6)
         self._btn(row, "Create or update schedule", self.schedule_create,
                   "primary").pack(side="left")
-        self._btn(row, "Remove", self.schedule_remove, "ghost").pack(side="left", padx=6)
-        self._btn(row, "Open run log", self.open_run_log, "ghost").pack(side="left")
+        row = ttk.Frame(f)
+        row.pack(anchor="w", pady=(6, 0), fill="x")
+        self._btn(row, "Remove", self.schedule_remove, "ghost").pack(side="left")
+        self._btn(row, "Open run log", self.open_run_log, "ghost").pack(side="left", padx=6)
         saved = self.cfg.get("schedule_time")
         self.sched_lbl = _s(ttk.Label(
             row, text=f"Last set here: every day at {saved}." if saved else "Not scheduled."),
             "Muted.TLabel")
-        self.sched_lbl.pack(side="left", padx=12)
+        self.sched_lbl.pack(side="left", padx=6)
 
     # ------------------------------------------------------------ Settings tab
     def _build_settings_tab(self):
         tab = self._scroll_tab("  Settings  ")
-        tab.columnconfigure(0, weight=1, uniform="set")
-        tab.columnconfigure(1, weight=1, uniform="set")
-        left = ttk.Frame(tab)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
-        right = ttk.Frame(tab)
-        right.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
-        W = 460
+        self.settings_area = self._scroll_areas[-1]
+        tab.columnconfigure(1, weight=1)
+        W = 420
+
+        # a list of sections on the left, one page at a time on the right
+        nav = ttk.Frame(tab)
+        nav.grid(row=0, column=0, sticky="nw", padx=(0, 14))
+        self.settings_pages = {}
+        cols = {}
+        for name in SETTINGS_PAGES:
+            page = ttk.Frame(tab)
+            page.grid(row=0, column=1, sticky="nsew")
+            page.columnconfigure(0, weight=1, uniform="setpage")
+            page.columnconfigure(1, weight=1, uniform="setpage")
+            page.grid_remove()
+            self.settings_pages[name] = page
+            for c in (0, 1):
+                col = ttk.Frame(page)
+                col.grid(row=0, column=c, sticky="nsew", padx=(0, 6) if c == 0 else (6, 0))
+                cols[name, c] = col
+            if HAS_TB:
+                rb = tb.Radiobutton(nav, text=name, value=name, width=14,
+                                    variable=self.settings_page_var,
+                                    bootstyle="info-outline-toolbutton",
+                                    command=self._settings_page_changed)
+            else:
+                rb = ttk.Radiobutton(nav, text=name, value=name, width=14,
+                                     variable=self.settings_page_var,
+                                     command=self._settings_page_changed)
+            rb.pack(fill="x", pady=(0, 4))
 
         # --- Content
-        cf = ttk.LabelFrame(left, text="Content", padding=(12, 8))
+        cf = ttk.LabelFrame(cols["Downloads", 0], text="Content", padding=(12, 8))
         cf.pack(fill="x", pady=(0, 10))
         row = ttk.Frame(cf)
         row.pack(fill="x")
@@ -5826,7 +5892,7 @@ class App:
             anchor="w", pady=(4, 0))
 
         # --- Layout
-        lf = ttk.LabelFrame(left, text="File layout", padding=(12, 8))
+        lf = ttk.LabelFrame(cols["Downloads", 0], text="File layout", padding=(12, 8))
         lf.pack(fill="x", pady=(0, 10))
         ttk.Combobox(lf, textvariable=self.layout_var, values=TEMPLATE_CHOICES).pack(fill="x")
         self.preview_lbl = _s(ttk.Label(lf, text="", wraplength=W), "Ok.TLabel")
@@ -5841,8 +5907,8 @@ class App:
                 "downloads cleanly. Reversible from Rename > Undo.")
 
         # --- Notifications / appearance
-        nf = ttk.LabelFrame(left, text="Notifications and appearance", padding=(12, 8))
-        nf.pack(fill="x")
+        nf = ttk.LabelFrame(cols["Notifications", 0], text="Notifications", padding=(12, 8))
+        nf.pack(fill="x", pady=(0, 10))
         self._check(nf, "Desktop notification when downloads finish",
                     self.desk_done_var).pack(anchor="w")
         self._check(nf, "Desktop notification when the watchlist has new albums",
@@ -5857,8 +5923,10 @@ class App:
                         "spaces: ntfy (https://ntfy.sh/your-topic or your own server), "
                         "Discord, Telegram, email, Pushover and many more. Search "
                         "\"Apprise supported notifications\" for the address formats.",
-                    wrap=W).pack(anchor="w", pady=(4, 8))
-        row = ttk.Frame(nf)
+                    wrap=W).pack(anchor="w", pady=(4, 0))
+        tf = ttk.LabelFrame(cols["App", 0], text="Look", padding=(12, 8))
+        tf.pack(fill="x", pady=(0, 10))
+        row = ttk.Frame(tf)
         row.pack(fill="x")
         ttk.Label(row, text="Theme").pack(side="left")
         themes = sorted(self.style.theme_names()) if HAS_TB else ["(install ttkbootstrap)"]
@@ -5868,8 +5936,9 @@ class App:
         cb.bind("<<ComboboxSelected>>", lambda e: self.change_theme())
 
         # --- Background
-        kf = ttk.LabelFrame(left, text="In the background", padding=(12, 8))
-        kf.pack(fill="x", pady=(10, 0))
+        kf = ttk.LabelFrame(cols["Background", 0], text="While the app is open",
+                            padding=(12, 8))
+        kf.pack(fill="x", pady=(0, 10))
         where = ("in the Dock" if sys.platform == "darwin" else
                  "in the system tray" if Tray.available() else "minimized")
         self._check(kf, f"Keep running {where} when the window is closed",
@@ -5889,13 +5958,16 @@ class App:
         ttk.Combobox(row, textvariable=self.album_days_var, width=5, justify="center",
                      values=ALBUM_WATCH_DAYS, state="readonly").pack(side="left", padx=6)
         ttk.Label(row, text="days with no new files (0 = never)").pack(side="left")
-        self._muted(kf, "Works while the app is open, including in the background. New "
+        self._muted(kf, "Works while the app is open, including in the tray. New "
                         "albums go to the queue either way. For checks while the app is "
-                        "closed, use Tools > Run on a schedule.", wrap=W).pack(
-            anchor="w", pady=(4, 0))
+                        "closed, set a daily run.", wrap=W).pack(anchor="w", pady=(4, 0))
+        sf = ttk.LabelFrame(cols["Background", 1], text="While the app is closed: a daily run",
+                            padding=(12, 8))
+        sf.pack(fill="x", pady=(0, 10))
+        self._build_schedule(sf, W)
 
         # --- Login
-        gf = ttk.LabelFrame(right, text="Login (only needed for My liked albums)",
+        gf = ttk.LabelFrame(cols["Login", 0], text="Login (only needed for My liked albums)",
                             padding=(12, 8))
         gf.pack(fill="x", pady=(0, 10))
         row = ttk.Frame(gf)
@@ -5922,8 +5994,8 @@ class App:
                     self.remember_cookie_var).pack(anchor="w", pady=(6, 0))
 
         # --- Speed
-        xf = ttk.LabelFrame(right, text="Speed and politeness", padding=(12, 8))
-        xf.pack(fill="x")
+        xf = ttk.LabelFrame(cols["Downloads", 1], text="Speed and politeness", padding=(12, 8))
+        xf.pack(fill="x", pady=(0, 10))
         grid = ttk.Frame(xf)
         grid.pack(fill="x")
         fields = [
@@ -5947,8 +6019,8 @@ class App:
                     wrap=W).pack(anchor="w", pady=(8, 0))
 
         # --- Network
-        pf = ttk.LabelFrame(right, text="Network", padding=(12, 8))
-        pf.pack(fill="x", pady=(10, 0))
+        pf = ttk.LabelFrame(cols["Downloads", 1], text="Network", padding=(12, 8))
+        pf.pack(fill="x", pady=(0, 10))
         row = ttk.Frame(pf)
         row.pack(fill="x")
         ttk.Label(row, text="Proxy").pack(side="left")
@@ -5962,8 +6034,8 @@ class App:
             anchor="w", pady=(4, 0))
 
         # --- Backup
-        bf = ttk.LabelFrame(right, text="Move or reset your settings", padding=(12, 8))
-        bf.pack(fill="x", pady=(10, 0))
+        bf = ttk.LabelFrame(cols["App", 0], text="Move or reset your settings", padding=(12, 8))
+        bf.pack(fill="x", pady=(0, 10))
         row = ttk.Frame(bf)
         row.pack(fill="x")
         self._btn(row, "Export...", self.export_settings_file, "ghost").pack(side="left")
@@ -5976,8 +6048,8 @@ class App:
             anchor="w", pady=(4, 0))
 
         # --- Updates and help
-        uf = ttk.LabelFrame(right, text="Updates and help", padding=(12, 8))
-        uf.pack(fill="x", pady=(10, 0))
+        uf = ttk.LabelFrame(cols["App", 1], text="Updates and help", padding=(12, 8))
+        uf.pack(fill="x", pady=(0, 10))
         chk = self._check(uf, "Tell me when a newer version is available", self.updates_var)
         chk.pack(anchor="w")
         if update_repo():
@@ -5999,6 +6071,8 @@ class App:
         self._muted(uf, "Diagnostics is the text to send when you report a problem. You "
                         "see it before anything is copied.", wrap=W).pack(anchor="w",
                                                                            pady=(8, 0))
+
+        self._settings_page_changed(scroll=False)
 
         foot = ttk.Frame(tab)
         foot.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(12, 0))
@@ -6109,6 +6183,7 @@ class App:
             "theme": self.theme_var.get(),
             "check_updates": bool(self.updates_var.get()),
             "library_view": self.lib_mode_var.get(),
+            "settings_page": self.settings_page_var.get(),
             "library_sort": [self.lib_sort[0], bool(self.lib_sort[1])],
             "watchlist": self.watch,
             # a copy: _sync_from_disk compares against what was last written
@@ -6321,6 +6396,9 @@ class App:
         self.task = threading.Thread(target=job, daemon=True)
         self.task.start()
         self.task_lbl.configure(text=f"Running: {name}...")
+        self.task_prog.configure(mode="indeterminate", value=0)
+        self.task_prog.start(15)
+        self.task_bar.grid()
         if not self._downloading():
             self.status_lbl.configure(text=f"{name}...")
         return True
@@ -6756,10 +6834,20 @@ class App:
             self.watch_check_btn.configure(state="normal")
             self._auto_check_done()
         elif kind == "task_progress":
-            self.task_lbl.configure(text=item[1])
+            text = f"Running: {self.task_name}, {item[1].rstrip('.').lower()}"
+            self.task_lbl.configure(text=text)
+            if len(item) >= 4 and item[3]:
+                if str(self.task_prog.cget("mode")) != "determinate":
+                    self.task_prog.stop()
+                    self.task_prog.configure(mode="determinate")
+                self.task_prog.configure(maximum=item[3], value=item[2])
+            if not self._downloading():
+                self.status_lbl.configure(text=text)
         elif kind == "task_end":
             _, done, result, ok = item
             self.task_lbl.configure(text="No tool running.")
+            self.task_prog.stop()
+            self.task_bar.grid_remove()
             if not self._downloading():
                 self.status_lbl.configure(text="Idle")
             if done and ok:
@@ -6980,6 +7068,7 @@ class App:
             text += f"   ·   showing first {MAX_TREE_ROWS}"
         self.lib_summary.configure(text=text if self.lib_albums else
                                    "No downloaded albums found in this folder.")
+        self._lib_update_repair()
 
     def _lib_selected(self):
         out = []
@@ -7017,6 +7106,37 @@ class App:
         if iid and iid not in self.lib_tree.selection():
             self.lib_tree.selection_set(iid)
         self._lib_popup(event)
+
+    def _lib_more_entries(self, sel):
+        return [
+            ("Re-check for new files", self.lib_recheck),
+            ("Repair missing files", self.lib_repair),
+            ("Check if still on Erome", self.lib_check_gone),
+            None,
+            ("Export CSV...", self.lib_export),
+        ]
+
+    def _lib_more(self):
+        b = self.lib_more_btn
+
+        class At:
+            x_root = b.winfo_rootx()
+            y_root = b.winfo_rooty() + b.winfo_height()
+        self._popup(At, self._lib_more_entries(self._lib_selected()))
+
+    def _lib_update_repair(self):
+        """The orange Repair button shows only when it has something to do:
+        the selected albums, or with nothing selected the whole list, have
+        files missing from disk."""
+        btn = getattr(self, "lib_repair_btn", None)
+        if btn is None:
+            return
+        sel = self._lib_selected()
+        need = any(a["missing"] for a in (sel or self.lib_view))
+        if need and not btn.winfo_manager():
+            btn.pack(side="left", padx=6)
+        elif not need and btn.winfo_manager():
+            btn.pack_forget()
 
     def _lib_popup(self, event):
         sel = self._lib_selected()
@@ -7124,6 +7244,7 @@ class App:
             tree.insert("", "end", iid=name, values=(
                 name, w.get("known", ""), new if new is not None else "",
                 w.get("checked", "never")), tags=("done",) if new else ())
+        self.watch_nb.tab(self.watch_profiles_tab, text=f"  Profiles ({len(self.watch)})  ")
 
     def _watch_put(self, name):
         if name and name not in self.watch:
@@ -7195,6 +7316,8 @@ class App:
                 info.get("title") or "(not checked yet)", info.get("uploader", ""), aid,
                 info.get("added", ""), info.get("checked", "never"),
                 info.get("last_new", "")), tags=("done",) if info.get("new") else ())
+        self.watch_nb.tab(self.watch_albums_tab,
+                          text=f"  Watched albums ({len(self.watched_albums)})  ")
 
     def _walb_menu(self, event):
         iid = self.walb_tree.identify_row(event.y)
@@ -7472,7 +7595,7 @@ class App:
                                    log=lambda m: self.post(m, "dim"))
             return check_albums_on_erome(
                 root, albums, session, self.post, stop,
-                progress=lambda i, n: self.q.put(("task_progress", f"Checked {i} of {n}...")))
+                progress=lambda i, n: self.q.put(("task_progress", f"Checked {i} of {n}...", i, n)))
 
         if self.run_task("Check for deleted albums", job, self._check_gone_done):
             self.log(f"Checking whether Erome still has {len(albums)} album(s)...")
@@ -7505,7 +7628,7 @@ class App:
                                    log=lambda m: self.post(m, "dim"))
             return recovery_scan(
                 root, session, self.post, stop,
-                progress=lambda i, n: self.q.put(("task_progress", f"Probed {i} of {n}...")))
+                progress=lambda i, n: self.q.put(("task_progress", f"Checked {i} of {n}...", i, n)))
 
         if self.run_task("Recovery scan", job, lambda rows: self._recovery_done(root, rows)):
             self.log("Checking which recorded files Erome still has...")
@@ -7656,7 +7779,7 @@ class App:
         def job(stop):
             return find_duplicates(
                 root, exts, stop=stop,
-                progress=lambda i, n: self.q.put(("task_progress", f"Compared {i} of {n}...")))
+                progress=lambda i, n: self.q.put(("task_progress", f"Compared {i} of {n}...", i, n)))
 
         if self.run_task("Duplicate scan", job, lambda g: self._dupes_done(root, g)):
             self.log("Looking for identical files. Only same-size files are compared, "
