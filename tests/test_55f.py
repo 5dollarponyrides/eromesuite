@@ -160,6 +160,7 @@ notes.clear()
 app.autowatch_var.set("1"); app.autodl_var.set(True); app.cfg["watch_auto_at"] = 0
 check("with no profiles, watched albums alone start a check", app.auto_check())
 check("...which downloads the new file", wait(lambda: not app._downloading() and app.watched_albums["WTCH0003"].get("new") == 1, 40), app.watched_albums["WTCH0003"])
+pump(1.0)   # let the window take in the downloader's last messages
 
 print("=== a scheduled run while the window is open ===")
 app._save_config()

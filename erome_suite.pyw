@@ -6570,6 +6570,11 @@ class App:
         self._render_library()
 
     def _render_library(self):
+        if self._lib_job:    # a direct call: a delayed one would only redo this
+            try:
+                self.root.after_cancel(self._lib_job)
+            except tk.TclError:
+                pass
         self._lib_job = None
         needle = self.lib_search_var.get().strip().lower()
         mode = self.lib_filter_var.get()
