@@ -5701,7 +5701,8 @@ class App:
         self.task_lbl = ttk.Label(bar, text="No tool running.")
         self.task_lbl.pack(side="left")
         self._btn(bar, "Cancel", self.cancel_task, "ghost").pack(side="right")
-        self.task_prog = ttk.Progressbar(bar, mode="indeterminate")
+        self.task_prog = self._bar(bar, "info")
+        self.task_prog.configure(mode="indeterminate")
         self.task_prog.pack(side="left", fill="x", expand=True, padx=12)
         bar.grid_remove()
 
@@ -5907,6 +5908,7 @@ class App:
                 "downloads cleanly. Reversible from Rename > Undo.")
 
         # --- Notifications / appearance
+        WIDE = 860   # sections with one column use the whole width
         nf = ttk.LabelFrame(cols["Notifications", 0], text="Notifications", padding=(12, 8))
         nf.pack(fill="x", pady=(0, 10))
         self._check(nf, "Desktop notification when downloads finish",
@@ -5923,7 +5925,7 @@ class App:
                         "spaces: ntfy (https://ntfy.sh/your-topic or your own server), "
                         "Discord, Telegram, email, Pushover and many more. Search "
                         "\"Apprise supported notifications\" for the address formats.",
-                    wrap=W).pack(anchor="w", pady=(4, 0))
+                    wrap=WIDE).pack(anchor="w", pady=(4, 0))
         tf = ttk.LabelFrame(cols["App", 0], text="Look", padding=(12, 8))
         tf.pack(fill="x", pady=(0, 10))
         row = ttk.Frame(tf)
@@ -5960,11 +5962,11 @@ class App:
         ttk.Label(row, text="days with no new files (0 = never)").pack(side="left")
         self._muted(kf, "Works while the app is open, including in the tray. New "
                         "albums go to the queue either way. For checks while the app is "
-                        "closed, set a daily run.", wrap=W).pack(anchor="w", pady=(4, 0))
-        sf = ttk.LabelFrame(cols["Background", 1], text="While the app is closed: a daily run",
+                        "closed, set a daily run below.", wrap=WIDE).pack(anchor="w", pady=(4, 0))
+        sf = ttk.LabelFrame(cols["Background", 0], text="While the app is closed: a daily run",
                             padding=(12, 8))
         sf.pack(fill="x", pady=(0, 10))
-        self._build_schedule(sf, W)
+        self._build_schedule(sf, WIDE)
 
         # --- Login
         gf = ttk.LabelFrame(cols["Login", 0], text="Login (only needed for My liked albums)",
@@ -5975,20 +5977,20 @@ class App:
         self._btn(row, "Log in...", self.open_login, "success").pack(side="left")
         self._btn(row, "Test login", self.test_login, "info-outline").pack(side="left", padx=6)
         self._btn(row, "Forget", self.forget_login, "ghost").pack(side="left")
-        self.login_note = self._muted(gf, "", wrap=W)
+        self.login_note = self._muted(gf, "", wrap=WIDE)
         self.login_note.pack(anchor="w", pady=(6, 0))
         self._muted(gf, "Log in opens a separate Edge (or Chrome) window with its own "
                         "profile, kept in the app's data folder, so it "
                         "never touches your normal browsing. If you would rather not, the "
                         "app can also read the session of a normal (non-private) browser "
-                        "window:", wrap=W).pack(anchor="w", pady=(8, 2))
+                        "window:", wrap=WIDE).pack(anchor="w", pady=(8, 2))
         row = ttk.Frame(gf)
         row.pack(fill="x")
         ttk.Label(row, text="Read cookies from").pack(side="left")
         ttk.Combobox(row, textvariable=self.browser_var, values=list(BROWSERS),
                      width=11, state="readonly").pack(side="left", padx=6)
         self._muted(gf, "Or paste a Cookie header (DevTools > Network > any Erome request > "
-                        "Request Headers > Cookie):", wrap=W).pack(anchor="w", pady=(8, 2))
+                        "Request Headers > Cookie):", wrap=WIDE).pack(anchor="w", pady=(8, 2))
         ttk.Entry(gf, textvariable=self.cookie_var, show="*").pack(fill="x")
         self._check(gf, "Remember this cookie between launches (stored in plain text)",
                     self.remember_cookie_var).pack(anchor="w", pady=(6, 0))
@@ -6072,6 +6074,10 @@ class App:
                         "see it before anything is copied.", wrap=W).pack(anchor="w",
                                                                            pady=(8, 0))
 
+        for name in SETTINGS_PAGES:     # a section with one column gets the whole width
+            if not cols[name, 1].winfo_children():
+                cols[name, 0].grid_configure(columnspan=2, padx=0)
+                cols[name, 1].grid_remove()
         self._settings_page_changed(scroll=False)
 
         foot = ttk.Frame(tab)
