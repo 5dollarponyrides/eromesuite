@@ -14,7 +14,7 @@ OUT = Path(sys.argv[1]); OUT.mkdir(parents=True, exist_ok=True)
 lib = Path(sys.argv[2]); lib.mkdir(parents=True, exist_ok=True)
 mod = load_app()
 tmp = Path(tempfile.mkdtemp())
-mod.DATA_DIR = mod.LOCAL_DIR = tmp / "data"; mod.CONFIG_PATH = mod.DATA_DIR / "cfg.json"
+mod.DATA_DIR = mod.LOCAL_DIR = Path("/tmp/erome-suite")   # shown on the Settings tab; mod.CONFIG_PATH = mod.DATA_DIR / "cfg.json"
 mod.CRASH_LOG = mod.DATA_DIR / "crash.log"
 random.seed(7)
 W, H = 1200, 860
@@ -68,7 +68,7 @@ for n, (aid, title, up, count, date) in enumerate(ALBUMS):
         "source_url": mod.album_url_for(aid), "downloaded_at": f"{date}T12:00:00+00:00"}))
 
 mod.save_config({
-    "out_dir": str(lib), "welcomed": True, "check_updates": False, "library_view": "list",
+    "out_dir": str(lib), "welcomed": True, "check_updates": True, "library_view": "list",
     "watch_every_hours": 6, "keep_running": True, "watch_auto_download": True,
     "skip_words": "compilation, teaser", "max_video_sec": 1800, "album_watch_days": 90,
     "ntfy_url": "https://ntfy.sh/your-topic",
@@ -140,6 +140,7 @@ for msg, lvl in (("Erome Suite ready. Library: " + str(lib), "dim"),
                  ("[3/6] Pool party: 9 files", "info")):
     app.log(msg, lvl)
 app.nb.select(0); shot("download.png")
+app.status_lbl.configure(text="Idle")
 
 # --- Library: list, then covers
 app.nb.select(app.tab_library); app.refresh_library()

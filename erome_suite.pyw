@@ -5180,8 +5180,6 @@ class App:
         cb.bind("<<ComboboxSelected>>", lambda e: self._render_library())
         self._btn(top, "Refresh", self.refresh_library, "ghost").pack(
             side="left", padx=8)
-        self.lib_summary = _s(ttk.Label(top, text="Open this tab to scan your library."), "Muted.TLabel")
-        self.lib_summary.pack(side="right")
         self.lib_mode_var = tk.StringVar(value=self.cfg.get("library_view", "list"))
         for text, val in (("List", "list"), ("Covers", "grid")):
             if HAS_TB:
@@ -5192,13 +5190,17 @@ class App:
                 rb = ttk.Radiobutton(top, text=text, value=val, variable=self.lib_mode_var,
                                      command=self._lib_mode_changed)
             rb.pack(side="left", padx=(8 if val == "list" else 0, 0))
+        # packed after the List / Covers switch, so on a narrow window the
+        # summary is what gets cut short, not the switch
+        self.lib_summary = _s(ttk.Label(top, text="Open this tab to scan your library."), "Muted.TLabel")
+        self.lib_summary.pack(side="right")
 
         cols = [
             ("title", "Title", 380, "w", True),
             ("uploader", "Uploader", 150, "w", False),
             ("files", "Files", 80, "center", False),
             ("size", "Size", 90, "e", False),
-            ("date", "Downloaded", 100, "center", False),
+            ("date", "Downloaded", 115, "center", False),
             ("status", "Status", 210, "w", False),
         ]
         self.lib_body = ttk.Frame(tab)
@@ -5241,8 +5243,13 @@ class App:
         tab = ttk.Frame(self.nb, padding=(12, 10))
         self.nb.add(tab, text="  Watchlist  ")
 
-        top = ttk.Frame(tab)
-        top.pack(fill="x", pady=(0, 8))
+        # Two sections that share the height. In each, the buttons and the
+        # note are packed first (at the bottom), so on a short window it is
+        # the list that gets shorter, never the buttons that disappear.
+        pf = ttk.LabelFrame(tab, text="Profiles", padding=(10, 8))
+        pf.pack(fill="both", expand=True)
+        top = ttk.Frame(pf)
+        top.pack(side="top", fill="x", pady=(0, 6))
         ttk.Label(top, text="Profile").pack(side="left")
         ent = ttk.Entry(top, textvariable=self.watch_entry_var, width=30)
         ent.pack(side="left", padx=(6, 6))
@@ -5253,19 +5260,11 @@ class App:
         b.pack(side="left", padx=10)
         Tip(b, "Pick an ees-backup-*.json exported from the Enhancement Suite "
                "userscript. Every user you starred there is added here.")
-
-        frame, self.watch_tree = self._tree(tab, [
-            ("profile", "Profile", 260, "w", True),
-            ("known", "Albums on profile", 140, "center", False),
-            ("new", "New last check", 130, "center", False),
-            ("checked", "Last checked", 170, "center", False),
-        ], height=10)
-        frame.pack(fill="both", expand=True)
-        self.watch_tree.bind("<Delete>", lambda e: self.watch_remove())
-        self.watch_tree.bind("<Double-1>", lambda e: self.watch_open())
-
-        row = ttk.Frame(tab)
-        row.pack(fill="x", pady=(10, 0))
+        self._muted(pf, "Profiles you want to keep up with. A check lists each profile's "
+                        "albums and queues only the ones you have not downloaded yet.",
+                    wrap=1000).pack(side="bottom", anchor="w", pady=(6, 0))
+        row = ttk.Frame(pf)
+        row.pack(side="bottom", fill="x", pady=(8, 0))
         self.watch_check_btn = self._btn(row, "Check all for new albums",
                                          lambda: self.watch_check(True), "info")
         self.watch_check_btn.pack(side="left")
@@ -5273,15 +5272,21 @@ class App:
                   "info-outline").pack(side="left", padx=6)
         self._btn(row, "Open profile", self.watch_open, "ghost").pack(side="left")
         self._btn(row, "Remove", self.watch_remove, "ghost").pack(side="right")
-        self._muted(tab, "Profiles you want to keep up with. A check lists each profile's "
-                         "albums and queues only the ones you have not downloaded yet.",
-                    wrap=900).pack(anchor="w", pady=(8, 0))
+        frame, self.watch_tree = self._tree(pf, [
+            ("profile", "Profile", 260, "w", True),
+            ("known", "Albums on profile", 140, "center", False),
+            ("new", "New last check", 130, "center", False),
+            ("checked", "Last checked", 170, "center", False),
+        ], height=4)
+        frame.pack(side="top", fill="both", expand=True)
+        self.watch_tree.bind("<Delete>", lambda e: self.watch_remove())
+        self.watch_tree.bind("<Double-1>", lambda e: self.watch_open())
 
         # --- watched albums: single albums looked at again for added files
         af = ttk.LabelFrame(tab, text="Watched albums", padding=(10, 8))
-        af.pack(fill="both", expand=True, pady=(12, 0))
+        af.pack(fill="both", expand=True, pady=(10, 0))
         top = ttk.Frame(af)
-        top.pack(fill="x", pady=(0, 6))
+        top.pack(side="top", fill="x", pady=(0, 6))
         ttk.Label(top, text="Album link").pack(side="left")
         ent = ttk.Entry(top, textvariable=self.watch_album_var, width=40)
         ent.pack(side="left", padx=(6, 6))
@@ -5289,20 +5294,13 @@ class App:
         self._btn(top, "Watch", self.watch_album_add, "primary").pack(side="left")
         self._muted(top, "or select albums in the Library and click Watch.").pack(
             side="left", padx=10)
-        frame, self.walb_tree = self._tree(af, [
-            ("title", "Album", 300, "w", True),
-            ("uploader", "Uploader", 140, "w", False),
-            ("id", "Album ID", 100, "center", False),
-            ("added", "Watched since", 130, "center", False),
-            ("checked", "Last checked", 130, "center", False),
-            ("last_new", "Last new files", 130, "center", False),
-        ], height=6)
-        frame.pack(fill="both", expand=True)
-        self.walb_tree.bind("<Delete>", lambda e: self.watch_album_remove())
-        self.walb_tree.bind("<Double-1>", lambda e: self.watch_album_show())
-        self.walb_tree.bind("<Button-3>", self._walb_menu)
+        self._muted(af, "Albums whose uploader may add files later, looked at again on "
+                        "every watchlist check and scheduled run; only new files download. "
+                        "The album ID (the part after /a/ in its link) tells apart albums "
+                        "with the same title.",
+                    wrap=1000).pack(side="bottom", anchor="w", pady=(6, 0))
         row = ttk.Frame(af)
-        row.pack(fill="x", pady=(8, 0))
+        row.pack(side="bottom", fill="x", pady=(8, 0))
         b = self._btn(row, "Check watched albums now", self.watch_album_check, "info")
         b.pack(side="left")
         Tip(b, "Looks at every watched album again and downloads files added since. "
@@ -5313,12 +5311,18 @@ class App:
                "picture. Double-click does the same.")
         self._btn(row, "Open on Erome", self.watch_album_open, "ghost").pack(side="left")
         self._btn(row, "Stop watching", self.watch_album_remove, "ghost").pack(side="right")
-        self._muted(af, "Albums whose uploader may add more files later. Each one is "
-                        "looked at again whenever the watchlist is checked (by hand, every "
-                        "few hours in the background, or by the scheduled run) and only "
-                        "new files are downloaded. The album ID is the part after /a/ in "
-                        "its link, so it tells apart albums with the same title.",
-                    wrap=900).pack(anchor="w", pady=(8, 0))
+        frame, self.walb_tree = self._tree(af, [
+            ("title", "Album", 240, "w", True),
+            ("uploader", "Uploader", 120, "w", False),
+            ("id", "Album ID", 100, "center", False),
+            ("added", "Watched since", 150, "center", False),
+            ("checked", "Last checked", 150, "center", False),
+            ("last_new", "Last new files", 150, "center", False),
+        ], height=4)
+        frame.pack(side="top", fill="both", expand=True)
+        self.walb_tree.bind("<Delete>", lambda e: self.watch_album_remove())
+        self.walb_tree.bind("<Double-1>", lambda e: self.watch_album_show())
+        self.walb_tree.bind("<Button-3>", self._walb_menu)
 
     # ------------------------------------------------------------ Rename tab
     def _build_rename_tab(self):
@@ -5452,7 +5456,7 @@ class App:
         f.grid(row=3, column=0, columnspan=2, sticky="nsew", padx=5, pady=5)
         self._muted(f, "Once a day, with no window, this PC downloads whatever is new: your "
                        "saved queue, your liked list, every watchlist profile and your "
-                         "watched albums. It uses "
+                       "watched albums. It uses "
                        "the settings saved here, sends your notifications if any are set, and "
                        f"writes {RUN_LOG} in the library folder. The PC has to be on and "
                        "you have to be signed in at that time."
