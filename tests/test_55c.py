@@ -191,7 +191,7 @@ def alb(aid, title, up, size, files, when, missing=()):
     return dict(base, id=aid, title=title, uploader=up, size=size, present=files, total=files + len(missing),
                 missing=list(missing), dead=0, date=when[:10], when=when)
 real_albums = app.lib_albums
-app.lib_albums = [alb("S1", "beta", "zed", 500, 2, "2026-01-05T10:00:00"),
+app.lib_albums = [dict(alb("S1", "beta", "zed", 500, 2, "2026-01-05T10:00:00"), gone="2026-11-29"),
                   alb("S2", "Alpha", "amy", 9000, 1, "2026-01-05T18:00:00"),
                   alb("S3", "gamma", "bob", 20, 7, "2025-06-01T09:00:00", missing=["m.mp4"])]
 app.lib_search_var.set(""); app.lib_filter_var.set(mod.LIB_FILTERS[0])
@@ -200,7 +200,8 @@ expect = {"Newest first": ["S2", "S1", "S3"], "Oldest first": ["S3", "S1", "S2"]
           "Biggest first": ["S2", "S1", "S3"], "Smallest first": ["S3", "S1", "S2"],
           "Most files": ["S3", "S1", "S2"], "Fewest files": ["S2", "S1", "S3"],
           "Title A to Z": ["S2", "S1", "S3"], "Title Z to A": ["S3", "S1", "S2"],
-          "Uploader A to Z": ["S2", "S3", "S1"], "Missing files first": ["S3", "S2", "S1"]}
+          "Uploader A to Z": ["S2", "S3", "S1"], "Missing files first": ["S3", "S2", "S1"],
+          "Deleted from Erome first": ["S1", "S2", "S3"]}
 check("every sort in the menu is tested", set(expect) == {l for l, *_ in mod.LIB_SORTS})
 for label, want in expect.items():
     app.lib_sort_var.set(label); app._lib_sort_picked(); pump(0.05)
