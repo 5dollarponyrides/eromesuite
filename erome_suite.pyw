@@ -5612,7 +5612,12 @@ class App:
     def _on_wheel(self, event):
         """Mouse wheel over a scrolling tab scrolls it, wherever inside it the
         pointer is. Elsewhere (lists, the log) the wheel keeps its own job."""
-        w = self.root.winfo_containing(event.x_root, event.y_root)
+        try:
+            w = self.root.winfo_containing(event.x_root, event.y_root)
+        except (KeyError, tk.TclError):
+            # over a drop-down list: Tk made that window itself and Python
+            # has no widget for it, so let the list scroll on its own
+            return
         while w is not None and not isinstance(w, (ScrollArea, LibraryGrid)):
             w = getattr(w, "master", None)
         if w is None:

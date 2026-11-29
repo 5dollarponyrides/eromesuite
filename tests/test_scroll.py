@@ -26,6 +26,14 @@ check("can reach the very bottom (settings folder footer)", settings.canvas.yvie
 e2 = Ev(); lt = app.log_text; e2.x_root, e2.y_root, e2.num, e2.delta = lt.winfo_rootx() + 20, lt.winfo_rooty() + 10, 4, 0
 pos = settings.canvas.yview()[0]; app._on_wheel(e2); pump(0.1)
 check("wheel over the activity log leaves the tab alone", settings.canvas.yview()[0] == pos)
+def over_dropdown(x, y): raise KeyError("popdown")   # what Tk does over an open drop-down list
+real_containing = root.winfo_containing; root.winfo_containing = over_dropdown
+try:
+    app._on_wheel(e2); ok = True
+except Exception as ex:
+    ok = ex
+root.winfo_containing = real_containing
+check("wheel over an open drop-down list: no error", ok is True, ok)
 root.geometry("1160x2000+0+0"); pump(0.6)
 check("tall window: no scrollbar, back at the top", not settings.vbar.winfo_ismapped() and settings.canvas.yview()[0] == 0.0)
 if not plain:
