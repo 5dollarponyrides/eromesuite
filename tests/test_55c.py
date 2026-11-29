@@ -184,5 +184,38 @@ app._save_config()
 check("the chosen view is remembered", json.loads(mod.CONFIG_PATH.read_text()).get("library_view") == "grid")
 app.lib_mode_var.set("list"); app._lib_mode_changed(); pump(0.2)
 check("back to the list", app.lib_list_frame.winfo_ismapped() and not g.winfo_ismapped())
+
+print("=== sorting ===")
+base = app.lib_albums[0]
+def alb(aid, title, up, size, files, when, missing=()):
+    return dict(base, id=aid, title=title, uploader=up, size=size, present=files, total=files + len(missing),
+                missing=list(missing), dead=0, date=when[:10], when=when)
+real_albums = app.lib_albums
+app.lib_albums = [alb("S1", "beta", "zed", 500, 2, "2026-01-05T10:00:00"),
+                  alb("S2", "Alpha", "amy", 9000, 1, "2026-01-05T18:00:00"),
+                  alb("S3", "gamma", "bob", 20, 7, "2025-06-01T09:00:00", missing=["m.mp4"])]
+app.lib_search_var.set(""); app.lib_filter_var.set(mod.LIB_FILTERS[0])
+order = lambda: [a["id"] for a in app.lib_view]
+expect = {"Newest first": ["S2", "S1", "S3"], "Oldest first": ["S3", "S1", "S2"],
+          "Biggest first": ["S2", "S1", "S3"], "Smallest first": ["S3", "S1", "S2"],
+          "Most files": ["S3", "S1", "S2"], "Fewest files": ["S2", "S1", "S3"],
+          "Title A to Z": ["S2", "S1", "S3"], "Title Z to A": ["S3", "S1", "S2"],
+          "Uploader A to Z": ["S2", "S3", "S1"], "Missing files first": ["S3", "S2", "S1"]}
+check("every sort in the menu is tested", set(expect) == {l for l, *_ in mod.LIB_SORTS})
+for label, want in expect.items():
+    app.lib_sort_var.set(label); app._lib_sort_picked(); pump(0.05)
+    check(f"sort: {label}", order() == want, order())
+check("same day: the time of day decides", (app.lib_sort_var.set("Newest first"), app._lib_sort_picked(), order()[:2])[2] == ["S2", "S1"])
+check("the grid shows the same order", [a["id"] for a in g.albums] == order())
+check("the sorted column is marked", app.lib_tree.heading("date")["text"].endswith("\u25bc") and app.lib_tree.heading("size")["text"] == "Size")
+app._sort_library("size")
+check("a column click updates the menu", app.lib_sort == ("size", True) and app.lib_sort_var.get() == "Biggest first")
+app._sort_library("size")
+check("clicking again reverses it", app.lib_sort_var.get() == "Smallest first" and order() == ["S3", "S1", "S2"])
+app._sort_library("status")
+check("an order the menu does not have: the menu goes blank", app.lib_sort == ("status", False) and app.lib_sort_var.get() == "")
+app.lib_sort_var.set("Oldest first"); app._lib_sort_picked(); app._save_config()
+check("the sort is remembered", json.loads(mod.CONFIG_PATH.read_text()).get("library_sort") == ["date", False])
+app.lib_albums = real_albums; app._render_library()
 app.quit_app(); pump(0.3)
 check.done()

@@ -2044,6 +2044,7 @@ def scan_library(root, stop=None):
             "dup": dup,
             "size": size,
             "date": str(data.get("downloaded_at") or "")[:10],
+            "when": str(data.get("downloaded_at") or ""),
             "completed": aid in completed,
             "cover_url": data.get("cover_url") if isinstance(data.get("cover_url"), str) else "",
             "names": [e.get("name") for e in files if e.get("name")],
@@ -4495,6 +4496,19 @@ FINISHED_STATES = {"done", "skipped"}
 RETRY_STATES = {"queued", "stopped", "failed", "partial"}
 LIB_FILTERS = ["All albums", "Missing files", "Complete", "Has files gone from Erome",
                "Watched for new files"]
+# Library sort menu: label, column, largest/latest first
+LIB_SORTS = [
+    ("Newest first", "date", True),
+    ("Oldest first", "date", False),
+    ("Biggest first", "size", True),
+    ("Smallest first", "size", False),
+    ("Most files", "files", True),
+    ("Fewest files", "files", False),
+    ("Title A to Z", "title", False),
+    ("Title Z to A", "title", True),
+    ("Uploader A to Z", "uploader", False),
+    ("Missing files first", "status", True),
+]
 MAX_LOG_LINES = 4000
 MAX_TREE_ROWS = 3000
 
@@ -4835,7 +4849,10 @@ class App:
         self.rows = {}              # queue: album url -> {state, title, uploader, folder, files}
         self.lib_albums = []
         self.lib_view = []
-        self.lib_sort = ("date", True)
+        saved = self.cfg.get("library_sort")
+        ok = (isinstance(saved, list) and len(saved) == 2 and isinstance(saved[1], bool)
+              and saved[0] in ("title", "uploader", "files", "size", "date", "status"))
+        self.lib_sort = (saved[0], saved[1]) if ok else ("date", True)
         self.lib_loading = False
         self.plans = []
         self.undo_rows = []
@@ -5246,13 +5263,21 @@ class App:
         top = ttk.Frame(tab)
         top.pack(fill="x", pady=(0, 8))
         ttk.Label(top, text="Search").pack(side="left")
-        ent = ttk.Entry(top, textvariable=self.lib_search_var, width=32)
+        ent = ttk.Entry(top, textvariable=self.lib_search_var, width=24)
         ent.pack(side="left", padx=(6, 12))
         Tip(ent, "Filters by title, uploader or album id as you type.")
         cb = ttk.Combobox(top, textvariable=self.lib_filter_var, values=LIB_FILTERS,
                           state="readonly", width=26)
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", lambda e: self._render_library())
+        ttk.Label(top, text="Sort").pack(side="left", padx=(12, 0))
+        self.lib_sort_var = tk.StringVar(value=self._lib_sort_label())
+        sb = ttk.Combobox(top, textvariable=self.lib_sort_var, state="readonly", width=18,
+                          values=[label for label, *_ in LIB_SORTS])
+        sb.pack(side="left", padx=(6, 0))
+        sb.bind("<<ComboboxSelected>>", lambda e: self._lib_sort_picked())
+        self.lib_sort_box = sb
+        Tip(sb, "Applies to List and Covers. In List you can also click a column heading.")
         self._btn(top, "Refresh", self.refresh_library, "ghost").pack(
             side="left", padx=8)
         self.lib_mode_var = tk.StringVar(value=self.cfg.get("library_view", "list"))
@@ -5892,6 +5917,7 @@ class App:
             "theme": self.theme_var.get(),
             "check_updates": bool(self.updates_var.get()),
             "library_view": self.lib_mode_var.get(),
+            "library_sort": [self.lib_sort[0], bool(self.lib_sort[1])],
             "watchlist": self.watch,
             # a copy: _sync_from_disk compares against what was last written
             "watched_albums": {k: dict(v) for k, v in self.watched_albums.items()},
@@ -6662,7 +6688,26 @@ class App:
 
     def _sort_library(self, col):
         cur, rev = self.lib_sort
-        self.lib_sort = (col, not rev if cur == col else col in ("size", "date", "files"))
+        self._set_lib_sort(col, not rev if cur == col else col in ("size", "date", "files"))
+
+    def _lib_sort_label(self):
+        for label, col, rev in LIB_SORTS:
+            if (col, rev) == tuple(self.lib_sort):
+                return label
+        return ""
+
+    def _lib_sort_picked(self):
+        for label, col, rev in LIB_SORTS:
+            if label == self.lib_sort_var.get():
+                self._set_lib_sort(col, rev)
+                return
+
+    def _set_lib_sort(self, col, rev):
+        self.lib_sort = (col, bool(rev))
+        if getattr(self, "lib_sort_var", None) is not None:
+            self.lib_sort_var.set(self._lib_sort_label())
+        self.cfg["library_sort"] = [col, bool(rev)]
+        self._schedule_save()
         self._render_library()
 
     def _render_library(self):
@@ -6694,10 +6739,15 @@ class App:
             "uploader": lambda a: a["uploader"].lower(),
             "files": lambda a: a["present"],
             "size": lambda a: a["size"],
-            "date": lambda a: a["date"],
+            "date": lambda a: a.get("when") or a["date"],
             "status": lambda a: (len(a["missing"]), a["dead"]),
         }
+        view.sort(key=lambda a: a["title"].lower())     # ties stay in title order
         view.sort(key=keys.get(col, keys["title"]), reverse=rev)
+        for cid, text in (("title", "Title"), ("uploader", "Uploader"), ("files", "Files"),
+                          ("size", "Size"), ("date", "Downloaded"), ("status", "Status")):
+            mark = (" \u25bc" if rev else " \u25b2") if cid == col else ""
+            self.lib_tree.heading(cid, text=text + mark)
         self.lib_view = view
         tree = self.lib_tree
         tree.delete(*tree.get_children())

@@ -71,8 +71,11 @@ each album folder. The tab scans your Library the first time you open it;
 - **The filter** shows all albums, only those with missing files, only complete
   ones, those with files Erome no longer has, or only
   [watched albums](#watched-albums).
-- **List** shows title, uploader, files, size, download date and status. Click
-  a column heading to sort. **Covers** shows a picture for each album (the
+- **Sort**: newest or oldest download, biggest or smallest, most or fewest
+  files, title, uploader, or albums with missing files first. It applies to
+  both views and is remembered.
+- **List** shows title, uploader, files, size, download date and status.
+  Clicking a column heading sorts by it too. **Covers** shows a picture for each album (the
   screenshot at the top of the README): a picture from the album, else a frame
   from the first video if [ffmpeg](https://ffmpeg.org/download.html) is
   installed, else the preview Erome shows for the album.
