@@ -1,0 +1,264 @@
+# Erome Suite guide
+
+One section per tab, in the order they appear in the window. New here? The
+[README](../README.md) has the download links and the first-run steps.
+
+- [Around the window](#around-the-window)
+- [Download](#download)
+- [Library](#library)
+- [Watchlist](#watchlist) and [watched albums](#watched-albums)
+- [Rename](#rename)
+- [Tools](#tools)
+- [Settings](#settings)
+- [Running on a schedule](#running-on-a-schedule)
+- [Notifications](#notifications)
+
+## Around the window
+
+- **Library** (top): the folder downloads go to. **Browse...** picks another,
+  **Open** shows it in your file manager.
+- **Login** (top right): whether the app is logged in to Erome. Click it to log
+  in or check again. A login is only needed for **My liked albums**.
+- **Activity** (bottom): what the app is doing, in plain words. **Copy** and
+  **Save...** are handy when something goes wrong. Drag the small handle above
+  it to give it more room.
+- **Status bar**: what is running, free space on the Library drive, and the
+  **Buy me some lotion** link for donations.
+
+## Download
+
+![Download tab](images/download.png)
+
+**Add to queue.** Paste album links, profile links or usernames into the box
+and click **Add to queue** (or press Ctrl+Enter). Any text that has album links
+in it works, so you can paste a whole page or message. **Paste and add** does it
+straight from the clipboard. A profile link or username queues every album on
+that profile you do not have yet.
+
+**My liked albums** fetches every album you have liked on Erome and queues the
+ones you have not downloaded. It needs a login.
+
+**Watch clipboard**: while this is on, any album link you copy anywhere is
+added to the queue. This is also how the [userscript](userscript.md) hands
+albums to the app (keys D and W).
+
+**The queue** shows each album with its uploader, file count and status.
+Right-click an album to open its page or folder, copy its link, move it to the
+top or remove it. **Remove**, **Clear finished** and **Clear all** tidy it up.
+The queue is saved, so it is still there next time.
+
+**Start, Pause, Stop.** Stop waits for the current piece of a file to finish;
+partial files are kept and resume next time. The two bars show the whole run
+and the current file.
+
+**Re-scan completed albums**: normally an album that finished cleanly is
+skipped without even loading its page. Turn this on to look at every queued
+album again for new files. For albums you want looked at again every time, use
+[watched albums](#watched-albums) instead.
+
+Files already in your Library are never downloaded twice, even after they are
+renamed.
+
+## Library
+
+![Library tab, list view](images/library-list.png)
+
+Everything you have downloaded, read from the `info.json` file the app keeps in
+each album folder. The tab scans your Library the first time you open it;
+**Refresh** (or F5) scans again.
+
+- **Search** matches title, uploader or album ID as you type.
+- **The filter** shows all albums, only those with missing files, only complete
+  ones, those with files Erome no longer has, or only
+  [watched albums](#watched-albums).
+- **List** shows title, uploader, files, size, download date and status. Click
+  a column heading to sort. **Covers** shows a picture for each album (the
+  screenshot at the top of the README): a picture from the album, else a frame
+  from the first video if [ffmpeg](https://ffmpeg.org/download.html) is
+  installed, else the preview Erome shows for the album.
+
+The buttons work on the selected albums, and right-click gives the same list:
+
+| Button | What it does |
+|--------|--------------|
+| **Play** | Opens the album's first video in your video player |
+| **Open folder** | Shows the album's folder (double-click does the same) |
+| **Open on Erome** | Opens the album's page in your browser |
+| **Re-check for new files** | Queues the album so the downloader looks at it again, in case the uploader added files. Files you have are not downloaded again |
+| **Watch** | Adds the album to your [watched albums](#watched-albums), or removes it if it is already watched |
+| **Repair missing files** | For files that are recorded but no longer on disk: forgets them and queues the album, so the next run downloads exactly what is missing. With nothing selected it repairs the whole library |
+| **Export CSV...** | Saves the list as a spreadsheet |
+
+Watched albums say "watched" in the Status column, and on their cover.
+
+## Watchlist
+
+![Watchlist tab](images/watchlist.png)
+
+### Profiles
+
+Profiles you want to keep up with. Type a username or paste a profile link and
+click **Add**. **Import favourites from userscript backup...** adds every user
+you starred in the userscript (pick its `ees-backup-*.json` file).
+
+**Check all for new albums** (or **Check selected**) lists each profile's
+albums and queues only the ones you have not downloaded yet. The list shows how
+many albums each profile has, how many were new last time, and when it was
+checked. **Open profile** opens it in your browser.
+
+The app can check by itself every few hours while it is open, and download
+what it finds: see **In the background** under [Settings](#settings). To check
+while the app is closed, use [Running on a schedule](#running-on-a-schedule).
+
+### Watched albums
+
+Single albums whose uploader may add more files later. Each one is looked at
+again on every watchlist check (the button, the timer in the background, and
+the daily scheduled run), and only files you do not have yet are downloaded.
+
+Three ways to watch an album:
+
+- In the **Library**, select it and click **Watch** (or right-click >
+  **Watch for new files**). In Covers view you pick it by its picture.
+- Paste its link into **Album link** here and click **Watch**.
+- On the album in your browser, press **W** with the [userscript](userscript.md).
+
+Album titles are often generic, so the list shows more than the title: the
+uploader, the **album ID** (the part after `/a/` in its link, different for
+every album), when you started watching it, when it was last checked and when
+it last had new files. **Show in Library** (or double-click) jumps to that
+exact album in the Library, where Covers view shows its picture. **Open on
+Erome** opens its page.
+
+**Check watched albums now** looks at all of them straight away. When one has
+new files, the Activity log and a notification say which album and how many,
+for example "New files in watched albums: New set (3)".
+
+To keep the list from growing forever, Settings > In the background can stop
+watching an album after a number of days with no new files.
+
+## Rename
+
+![Rename tab](images/rename.png)
+
+Erome's file names are random. This tab renames videos to the album's title:
+`Title.mp4` for an album with one video, `Title_01.mp4`, `Title_02.mp4` and so
+on in page order for several.
+
+1. **Scan (dry run)** lists every rename it would make, without changing
+   anything.
+2. **Apply renames** does it. Every change is written to `rename_log.csv` in
+   the Library.
+
+Renamed files are never downloaded again. To rename each album automatically as
+it finishes, turn on **Rename videos to the album title as each album
+finishes** under Settings > File layout.
+
+The **Undo** tab reverses renames, newest batch first: **Scan undo (dry run)**
+shows what would be put back, then **Undo this batch** or **Undo everything**.
+
+## Tools
+
+![Tools tab](images/tools.png)
+
+| Tool | What it does |
+|------|--------------|
+| **Recover lost files** | Checks every recorded file that is not on disk (failed, gone from Erome, or deleted) to see whether Erome still has it, then offers to queue what can be recovered. Writes `recovery_report.csv` |
+| **Health check** | Looks for partial downloads, leftover rename scratch files, empty files, folders without `info.json` and albums with missing files. **Delete partial downloads** clears the half-finished files |
+| **Duplicate finder** | Finds files that are byte for byte identical across albums (reuploads are common). Extra copies move to a `_duplicates` folder, never deleted, and **Put duplicates back** undoes it. Videos only unless **Include images** is on |
+| **Rebuild archive** | Rebuilds the list of downloaded files from the `info.json` files on disk. Run it if that list is lost or you moved the Library, so nothing downloads twice |
+| **Failed files** | Queues the albums behind every file that failed, and clears the list |
+| **Stop a running tool** | Cancels a long scan. Downloads have their own Stop button |
+| **Run on a schedule** | See [Running on a schedule](#running-on-a-schedule) |
+
+## Settings
+
+![Settings tab, top](images/settings-1.png)
+
+Settings save by themselves and apply to the next **Start**.
+
+**Content**
+- **Download**: everything, videos only or images only.
+- **Skip videos shorter than / longer than** a number of seconds (0 = off).
+- **Skip albums containing** / **Only albums containing**: words or phrases,
+  separated by commas, matched in the album title and the uploader's name,
+  ignoring capitals.
+
+**File layout**: how folders and files are named, built from `{title}`, `{id}`,
+`{uploader}`, `{file}`, `{n}` and `{ext}`. A `/` makes a subfolder. The line
+under it shows an example. Keep `{id}` in flat layouts so albums with the same
+title do not collide. An album that already has a folder keeps using it.
+
+**Notifications and appearance**: desktop notifications when downloads finish
+and when the watchlist finds something, the same messages to your phone or a
+chat (see [Notifications](#notifications)), and the colour theme.
+
+![Settings tab, bottom](images/settings-2.png)
+
+**In the background**
+- **Keep running in the system tray** (the Dock on a Mac) when the window is
+  closed.
+- **Check the watchlist every** 1 to 24 hours (0 = off), and **Download what it
+  finds straight away**.
+- **Stop watching an album after** a number of days with no new files
+  (0 = never).
+
+**Login** (only needed for My liked albums)
+- **Log in...** opens a separate Edge, Chrome, Brave or Chromium window with
+  its own profile, so it never touches your normal browsing. You log in there
+  yourself, including the "I am human" check.
+- Or the app can read the login of a normal (not private) browser window:
+  pick the browser under **Read cookies from**.
+- Or paste a Cookie header, for example from the
+  [userscript](userscript.md)'s **Send this login to Erome Suite**.
+- **Test login** checks it, **Forget** removes the saved login and the login
+  window's profile.
+
+**Speed and politeness**: parallel downloads (1 to 4), the pause between files
+and between albums, and a speed limit. If Erome pushes back, the app waits and
+then doubles the pause between files for the rest of that run by itself.
+
+**Network**: a proxy, for places where Erome is blocked, for example
+`socks5://127.0.0.1:1080`. **Test** checks it.
+
+**Move or reset your settings**: **Export...** saves your settings, watchlist,
+watched albums and queue to one file, for a new PC or as a backup (never your
+login). **Import...** reads such a file. **Reset to defaults** keeps your
+Library, login, watchlist and queue.
+
+**Updates and help**: whether to be told about new versions, **Copy
+diagnostics...** for reporting a problem (see [Installing](install.md#reporting-a-problem)),
+and the donation window.
+
+## Running on a schedule
+
+Tools > **Run on a schedule** makes this PC download whatever is new once a
+day, with no window: your saved queue, your liked list, every watchlist profile
+and your watched albums. Pick a time and click **Create or update schedule**.
+
+- It uses the settings saved in the app, and sends your notifications if any
+  are set.
+- It writes `erome_suite_run.log` in the Library; **Open run log** shows it.
+- The PC has to be on, and you signed in, at that time.
+- It uses Task Scheduler on Windows (a task named `erome-suite-run`), launchd
+  on a Mac, and a systemd timer or cron on Linux.
+
+**Remove** takes the schedule away again. Do that before you delete the app.
+
+## Notifications
+
+A desktop notification can pop up when downloads finish and when the watchlist
+(or a watched album) has something new. Turn each on or off under Settings >
+Notifications and appearance.
+
+To get the same messages on your phone or in a chat, put one or more addresses
+in **Phone / chat**, separated by spaces, and click **Test**:
+
+- [ntfy](https://ntfy.sh/): `https://ntfy.sh/your-topic`, or your own ntfy
+  server's address. Install the ntfy app on your phone and subscribe to the
+  same topic.
+- Discord, Telegram, email, Pushover and
+  [many more](https://github.com/caronc/apprise/wiki) in the address formats
+  Apprise uses, for example `discord://webhook_id/webhook_token`.
+
+The scheduled run sends its summary to the same addresses.
