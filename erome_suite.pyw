@@ -423,6 +423,7 @@ COMPLETED_NAME = "completed_albums.txt"
 FAILED_NAME = "failed_urls.txt"
 DEAD_NAME = "dead_files.txt"
 FILTERED_NAME = "filtered_albums.json"
+GONE_NAME = "gone_albums.json"   # album id -> the day Erome no longer had the album
 RENAME_LOG = "rename_log.csv"
 UNDO_LOG = "undo_log.csv"
 DUP_LOG = "duplicates_log.csv"
@@ -2000,6 +2001,7 @@ def scan_library(root, stop=None):
     root = Path(root)
     dead_keys = {media_url_key(u) for u in read_lines(root / DEAD_NAME)}
     completed = set(read_lines(root / COMPLETED_NAME))
+    gone = read_gone(root)
     albums = []
     for info_path in iter_info_files(root):
         if stop is not None and stop.is_set():
@@ -2045,6 +2047,8 @@ def scan_library(root, stop=None):
             "size": size,
             "date": str(data.get("downloaded_at") or "")[:10],
             "when": str(data.get("downloaded_at") or ""),
+            "gone": gone.get(aid, ""),
+            "root": root,
             "completed": aid in completed,
             "cover_url": data.get("cover_url") if isinstance(data.get("cover_url"), str) else "",
             "names": [e.get("name") for e in files if e.get("name")],
@@ -2164,6 +2168,8 @@ def look_up_cover(album, session, timeout=20):
         return None
     if r.status_code in (404, 410):
         remember_cover(aid, "")
+        if album.get("root"):
+            update_gone(album["root"], gone=[aid])
         return None
     if r.status_code != 200:
         return None
@@ -2375,11 +2381,11 @@ def export_library_csv(albums, path):
         w = csv.writer(f)
         w.writerow(["album_id", "title", "uploader", "url", "files_on_disk",
                     "files_recorded", "missing", "gone_from_erome", "size_bytes",
-                    "downloaded", "folder"])
+                    "downloaded", "folder", "album_deleted_from_erome"])
         for a in albums:
             w.writerow([a["id"], a["title"], a["uploader"], a["url"], a["present"],
                         a["total"], len(a["missing"]), a["dead"], a["size"],
-                        a["date"], str(a["folder"])])
+                        a["date"], str(a["folder"]), a.get("gone", "")])
 
 
 def health_check(root):
@@ -2752,6 +2758,75 @@ def recovery_scan(out_dir, session, log, stop, progress=None, only_missing=True)
     return rows
 
 
+# ---- albums deleted from Erome
+_gone_lock = threading.Lock()
+
+
+def read_gone(root):
+    """Album id -> the day its page was found gone (404), from the library."""
+    data = load_info(Path(root) / GONE_NAME)
+    return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
+
+
+def update_gone(root, gone=(), back=()):
+    """Mark albums as deleted from Erome, or as there again. Writes only on a
+    change. Returns the ids whose mark changed."""
+    changed = []
+    with _gone_lock:
+        marks = read_gone(root)
+        today = datetime.now().strftime("%Y-%m-%d")
+        for aid in gone:
+            if aid and aid not in marks:
+                marks[aid] = today
+                changed.append(aid)
+        for aid in back:
+            if marks.pop(aid, None) is not None:
+                changed.append(aid)
+        if changed:
+            try:
+                write_json_atomic(Path(root) / GONE_NAME, marks)
+            except OSError:
+                return []
+    return changed
+
+
+def check_albums_on_erome(root, albums, session, log, stop, progress=None, gap=1.0):
+    """Load each album's page, one a second, to see whether Erome still has
+    it. A 404 or 410 marks it deleted; a page that loads clears the mark.
+    Returns (gone ids, still there ids, ids that could not be checked)."""
+    gone, there, errors = [], [], []
+    for i, a in enumerate(albums, 1):
+        if stop.is_set():
+            log("Check for deleted albums stopped.", "warn")
+            break
+        url = a.get("url") or album_url_for(a["id"])
+        code = None
+        for attempt in range(3):
+            try:
+                code = session.get(url, timeout=30).status_code
+            except Exception:
+                code = None
+            if code in (429, 503) and attempt < 2:
+                log("  Erome asked us to slow down, waiting 30s...", "warn")
+                if stop.wait(30):
+                    break
+                continue
+            break
+        if code in (404, 410):
+            gone.append(a["id"])
+            log(f"  deleted from Erome: {a.get('title') or a['id']}", "warn")
+        elif code == 200:
+            there.append(a["id"])
+        else:
+            errors.append(a["id"])
+        if progress:
+            progress(i, len(albums))
+        if i < len(albums):
+            stop.wait(gap)
+    update_gone(root, gone, there)
+    return gone, there, errors
+
+
 # ================================================================ workers
 class Worker(threading.Thread):
     """Downloads a queue of albums. The queue is live: the UI can add to it or
@@ -2900,6 +2975,8 @@ class Worker(threading.Thread):
                     self._slow_down()
                     self.ctl.sleep(wait)
                     continue
+                if code in (404, 410) and album_id != "unknown":
+                    update_gone(self.out_dir, gone=[album_id])
                 reason = ("album no longer exists (404)" if code == 404
                           else f"could not read album page: {e}")
                 self.album(album_url, "failed", reason)
@@ -2907,6 +2984,7 @@ class Worker(threading.Thread):
                 self.stats["albums_failed"] += 1
                 return True
 
+        update_gone(self.out_dir, back=[album_id])     # it is there after all
         word = album_word_filter(o, title, uploader)
         if word:
             store.set_filtered(album_id, signature)
@@ -4495,7 +4573,7 @@ def schedule_uninstall():
 FINISHED_STATES = {"done", "skipped"}
 RETRY_STATES = {"queued", "stopped", "failed", "partial"}
 LIB_FILTERS = ["All albums", "Missing files", "Complete", "Has files gone from Erome",
-               "Watched for new files"]
+               "Watched for new files", "Deleted from Erome"]
 # Library sort menu: label, column, largest/latest first
 LIB_SORTS = [
     ("Newest first", "date", True),
@@ -4508,6 +4586,7 @@ LIB_SORTS = [
     ("Title Z to A", "title", True),
     ("Uploader A to Z", "uploader", False),
     ("Missing files first", "status", True),
+    ("Deleted from Erome first", "gone", True),
 ]
 MAX_LOG_LINES = 4000
 MAX_TREE_ROWS = 3000
@@ -4690,11 +4769,20 @@ class LibraryGrid(ttk.Frame):
             c.create_text(x + self.TW // 2, y + self.TH - 18, tags="tile",
                           text="loading..." if a["id"] in self.pending else "no picture",
                           font=small, fill=pal.get("muted", "#999"))
+        badges = []                   # top left, one under the other
         if a["missing"]:
-            c.create_rectangle(x + 6, y + 6, x + 6 + font.measure(" missing ") + 6, y + 26,
-                               fill=pal.get("warn", "#f39c12"), outline="", tags="tile")
-            c.create_text(x + 12, y + 16, text="missing", anchor="w", font=small,
-                          fill="#000000", tags="tile")
+            badges.append(("missing", pal.get("warn", "#f39c12"), "#000000"))
+        if a.get("gone"):
+            badges.append(("deleted from Erome", pal.get("error", "#e74c3c"), "#ffffff"))
+        elif a["dead"]:
+            badges.append((f"{a['dead']} file(s) gone from Erome",
+                           "#5d646e", "#ffffff"))
+        for n, (text, bg, fg_) in enumerate(badges):
+            top = y + 6 + n * 24
+            c.create_rectangle(x + 6, top, x + 6 + font.measure(f" {text} ") + 6, top + 20,
+                               fill=bg, outline="", tags="tile")
+            c.create_text(x + 12, top + 10, text=text, anchor="w", font=small,
+                          fill=fg_, tags="tile")
         if a["id"] in self.app.watched_albums:
             w = font.measure(" watched ") + 6
             c.create_rectangle(x + self.TW - 6 - w, y + 6, x + self.TW - 6, y + 26,
@@ -4851,7 +4939,8 @@ class App:
         self.lib_view = []
         saved = self.cfg.get("library_sort")
         ok = (isinstance(saved, list) and len(saved) == 2 and isinstance(saved[1], bool)
-              and saved[0] in ("title", "uploader", "files", "size", "date", "status"))
+              and saved[0] in ("title", "uploader", "files", "size", "date", "status",
+                               "gone"))
         self.lib_sort = (saved[0], saved[1]) if ok else ("date", True)
         self.lib_loading = False
         self.plans = []
@@ -5544,7 +5633,13 @@ class App:
                    "list. Files that already arrived are skipped.")
         self._btn(row, "Requeue failed", self.requeue_failed, "warning-outline").pack(side="left")
 
-        row = card(2, 1, "Stop a running tool",
+        row = card(2, 1, "Deleted albums",
+                   "Loads every album's page, one a second, to see which ones Erome no "
+                   "longer has. They get a \"deleted from Erome\" mark in the Library. "
+                   "Your copies are not touched.")
+        self._btn(row, "Check for deleted albums", self.check_gone_all, "info").pack(side="left")
+
+        row = card(3, 0, "Stop a running tool",
                    "Scans can take a while on a large library. This cancels whichever "
                    "tool is running. Downloads have their own Stop button.")
         self.task_lbl = _s(ttk.Label(row, text="No tool running."), "Muted.TLabel")
@@ -5552,7 +5647,7 @@ class App:
         self.task_lbl.pack(side="left", padx=10)
 
         f = ttk.LabelFrame(tab, text="Run on a schedule", padding=(12, 8))
-        f.grid(row=3, column=0, columnspan=2, sticky="nsew", padx=5, pady=5)
+        f.grid(row=4, column=0, columnspan=2, sticky="nsew", padx=5, pady=5)
         self._muted(f, "Once a day, with no window, this PC downloads whatever is new: your "
                        "saved queue, your liked list, every watchlist profile and your "
                        "watched albums. It uses "
@@ -6728,6 +6823,8 @@ class App:
                 continue
             if mode == LIB_FILTERS[4] and a["id"] not in self.watched_albums:
                 continue
+            if mode == LIB_FILTERS[5] and not a.get("gone"):
+                continue
             if needle and needle not in a["title"].lower() \
                     and needle not in a["uploader"].lower() and needle not in a["id"].lower():
                 continue
@@ -6740,6 +6837,7 @@ class App:
             "size": lambda a: a["size"],
             "date": lambda a: a.get("when") or a["date"],
             "status": lambda a: (len(a["missing"]), a["dead"]),
+            "gone": lambda a: (bool(a.get("gone")), a["dead"]),
         }
         view.sort(key=lambda a: a["title"].lower())     # ties stay in title order
         view.sort(key=keys.get(col, keys["title"]), reverse=rev)
@@ -6757,7 +6855,8 @@ class App:
             tag = "missing" if a["missing"] else ("muted" if a["dead"] or a["dup"] else "queued")
             tree.insert("", "end", iid=str(i), tags=(tag,), values=(
                 a["title"], a["uploader"], files, fmt_bytes(a["size"]), a["date"],
-                album_status(a) + ("  ·  watched" if a["id"] in self.watched_albums else "")))
+                album_status(a) + ("  ·  deleted from Erome" if a.get("gone") else "")
+                + ("  ·  watched" if a["id"] in self.watched_albums else "")))
         total_size = sum(a["size"] for a in view)
         total_files = sum(a["present"] for a in view)
         missing = sum(len(a["missing"]) for a in view)
@@ -6823,6 +6922,7 @@ class App:
             ("Stop watching for new files" if all(a["id"] in self.watched_albums for a in sel)
              else "Watch for new files", self.lib_toggle_watch),
             ("Repair missing files", self.lib_repair),
+            ("Check if still on Erome", self.lib_check_gone),
         ])
 
     def lib_toggle_watch(self):
@@ -7225,6 +7325,64 @@ class App:
         self.do_undo_scan()
 
     # ------------------------------------------------------------ tools
+    def lib_check_gone(self):
+        sel = self._lib_selected()
+        if not sel:
+            messagebox.showinfo(APP_NAME, "Select one or more albums first.")
+            return
+        self._check_gone(sel)
+
+    def check_gone_all(self):
+        if not self.lib_albums:
+            root = self._library_dir()
+            if root is None:
+                return
+            self.lib_albums = scan_library(root)
+        if not self.lib_albums:
+            self.log("No downloaded albums to check.", "dim")
+            return
+        n = len(self.lib_albums)
+        if n > 60 and not messagebox.askyesno(
+                "Check for deleted albums",
+                f"This loads {n} album pages, one a second, so it takes about "
+                f"{max(1, round(n / 60))} minute(s). You can keep using the app, and "
+                "cancel it on the Tools tab.\n\nStart?"):
+            return
+        self._check_gone(list(self.lib_albums))
+
+    def _check_gone(self, albums):
+        root = self._library_dir()
+        if root is None:
+            return
+        cookie, browser = self.cookie_var.get(), self.browser_var.get()
+
+        def job(stop):
+            session = make_session(use_browser_cookies=True, cookie_string=cookie,
+                                   preferred_browser=browser,
+                                   log=lambda m: self.post(m, "dim"))
+            return check_albums_on_erome(
+                root, albums, session, self.post, stop,
+                progress=lambda i, n: self.q.put(("task_progress", f"Checked {i} of {n}...")))
+
+        if self.run_task("Check for deleted albums", job, self._check_gone_done):
+            self.log(f"Checking whether Erome still has {len(albums)} album(s)...")
+
+    def _check_gone_done(self, result):
+        if not result:
+            return
+        gone, there, errors = result
+        text = (f"Check for deleted albums: {len(gone)} deleted from Erome, "
+                f"{len(there)} still there")
+        if errors:
+            text += f", {len(errors)} could not be checked (try again later)"
+        self.log(text + ".", "warn" if gone else "ok")
+        marks = read_gone(self._library_dir() or ".")
+        for a in self.lib_albums:
+            a["gone"] = marks.get(a["id"], "")
+        self._render_library()
+        if self.lib_mode_var.get() == "grid":
+            self.lib_grid.redraw()
+
     def check_recoverable(self):
         root = self._library_dir()
         if root is None or not self._require_idle("run a recovery scan"):

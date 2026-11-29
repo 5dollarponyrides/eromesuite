@@ -69,10 +69,12 @@ each album folder. The tab scans your Library the first time you open it;
 
 - **Search** matches title, uploader or album ID as you type.
 - **The filter** shows all albums, only those with missing files, only complete
-  ones, those with files Erome no longer has, or only
-  [watched albums](#watched-albums).
+  ones, those with files Erome no longer has, only
+  [watched albums](#watched-albums), or albums
+  [deleted from Erome](#deleted-albums).
 - **Sort**: newest or oldest download, biggest or smallest, most or fewest
-  files, title, uploader, or albums with missing files first. It applies to
+  files, title, uploader, albums with missing files first, or albums deleted
+  from Erome first. It applies to
   both views and is remembered.
 - **List** shows title, uploader, files, size, download date and status.
   Clicking a column heading sorts by it too. **Covers** shows a picture for each album (the
@@ -89,10 +91,24 @@ The buttons work on the selected albums, and right-click gives the same list:
 | **Open on Erome** | Opens the album's page in your browser |
 | **Re-check for new files** | Queues the album so the downloader looks at it again, in case the uploader added files. Files you have are not downloaded again |
 | **Watch** | Adds the album to your [watched albums](#watched-albums), or removes it if it is already watched |
+| **Check if still on Erome** (right-click) | Loads the album's page to see whether Erome still has it. See [Deleted albums](#deleted-albums) |
 | **Repair missing files** | For files that are recorded but no longer on disk: forgets them and queues the album, so the next run downloads exactly what is missing. With nothing selected it repairs the whole library |
 | **Export CSV...** | Saves the list as a spreadsheet |
 
 Watched albums say "watched" in the Status column, and on their cover.
+
+### Deleted albums
+
+When Erome no longer has an album, it says "deleted from Erome" in the Status
+column and on its cover. Your copy is not touched. An album that only lost some
+of its files says how many on its cover instead ("2 file(s) gone from Erome").
+
+The app notices on its own when a download, a re-check or a watched album check
+finds the album's page gone, and when it looks up a cover for an older album.
+To check your whole library, use **Check for deleted albums** on the Tools tab
+(it loads one album page a second), or right-click albums > **Check if still on
+Erome**. If an album comes back, the mark goes away the next time it is
+checked. The marks are kept in `gone_albums.json` in the Library folder.
 
 ## Watchlist
 
@@ -170,6 +186,7 @@ shows what would be put back, then **Undo this batch** or **Undo everything**.
 | **Health check** | Looks for partial downloads, leftover rename scratch files, empty files, folders without `info.json` and albums with missing files. **Delete partial downloads** clears the half-finished files |
 | **Duplicate finder** | Finds files that are byte for byte identical across albums (reuploads are common). Extra copies move to a `_duplicates` folder, never deleted, and **Put duplicates back** undoes it. Videos only unless **Include images** is on |
 | **Rebuild archive** | Rebuilds the list of downloaded files from the `info.json` files on disk. Run it if that list is lost or you moved the Library, so nothing downloads twice |
+| **Deleted albums** | Loads every album's page, one a second, and marks the albums Erome no longer has. See [Deleted albums](#deleted-albums) |
 | **Failed files** | Queues the albums behind every file that failed, and clears the list |
 | **Stop a running tool** | Cancels a long scan. Downloads have their own Stop button |
 | **Run on a schedule** | See [Running on a schedule](#running-on-a-schedule) |
