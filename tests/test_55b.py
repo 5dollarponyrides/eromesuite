@@ -152,6 +152,11 @@ iconified = []; real_iconify = rt.iconify; rt.iconify = lambda: iconified.append
 app.on_close(); pump(0.3); rt.iconify = real_iconify
 # (the test display has no window manager, so ask what was done, not what the WM did)
 check("no tray available: it minimizes instead of vanishing", iconified == [1] and rt.state() != "withdrawn", rt.state())
+check("...and says why there is no tray icon", "Minimized to the taskbar: there is no tray icon" in app.log_text.get("1.0", "end"))
+real_avail = mod.Tray.available; mod.Tray.available = staticmethod(lambda: False)
+app.show_window(); pump(0.1); rt.iconify = lambda: None
+app.on_close(); pump(0.2); rt.iconify = real_iconify; mod.Tray.available = real_avail
+check("without pystray it says how to get the tray icon", "python -m pip install pystray" in app.log_text.get("1.0", "end"))
 app.show_window(); pump(0.2)
 saved = json.loads(mod.CONFIG_PATH.read_text())
 check("the new settings are saved", saved["keep_running"] is True and saved["watch_every_hours"] == 6 and saved["watch_auto_download"] is True and saved["desktop_on_finish"] is False)

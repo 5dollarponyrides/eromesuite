@@ -5945,6 +5945,11 @@ class App:
                  "in the system tray" if Tray.available() else "minimized")
         self._check(kf, f"Keep running {where} when the window is closed",
                     self.tray_var).pack(anchor="w")
+        if where == "minimized":
+            self._muted(kf, "There is no tray icon because pystray is not installed, so "
+                            "closing the window minimizes it to the taskbar. For a tray "
+                            "icon: python -m pip install pystray, then restart the app.",
+                        wrap=WIDE).pack(anchor="w", pady=(2, 0))
         row = ttk.Frame(kf)
         row.pack(fill="x", pady=(8, 0))
         ttk.Label(row, text="Check the watchlist every").pack(side="left")
@@ -8404,22 +8409,24 @@ class App:
         """Close to the tray (Windows, Linux), the Dock (Mac), or the taskbar."""
         if sys.platform == "darwin":
             self.root.withdraw()
+            how = "Click its icon in the Dock to bring it back."
         elif self.tray.start():
             _DESKTOP_HOOK["fn"] = self.tray.notify
             self.root.withdraw()
+            how = "Use the tray icon to bring it back or quit."
         else:
             self.root.iconify()
+            how = ("Minimized to the taskbar: there is no tray icon because "
+                   + ("this desktop has no tray area." if Tray.available() else
+                      "pystray is not installed (python -m pip install pystray)."))
         if not self._hidden:
             self._hidden = True
             self.log("Still running in the background. Watchlist checks and downloads "
-                     "carry on.", "dim")
+                     "carry on. " + how, "dim")
             if not self.cfg.get("told_hidden"):
                 self.cfg["told_hidden"] = True
                 self._schedule_save()
-                desktop_notify(APP_NAME, "Still running in the background. "
-                               + ("Click its icon in the Dock to bring it back."
-                                  if sys.platform == "darwin" else
-                                  "Use the tray icon to bring it back or quit."))
+                desktop_notify(APP_NAME, "Still running in the background. " + how)
 
     def show_window(self):
         self._hidden = False
