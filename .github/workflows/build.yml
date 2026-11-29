@@ -55,13 +55,28 @@ jobs:
         uses: actions/attest@v4
         with:
           subject-path: dist/EromeSuite-*
-      - uses: actions/upload-artifact@v7
+      # archive: false uploads each file as it is, so a run's downloads are
+      # the real .zip / .AppImage, not wrapped in another zip by GitHub.
+      - name: Upload the app
+        if: runner.os != 'Linux'
+        uses: actions/upload-artifact@v7
         with:
-          name: erome-suite-${{ matrix.os }}
-          path: |
-            dist/EromeSuite-*.zip
-            dist/EromeSuite-*.tar.gz
-            dist/EromeSuite-*.AppImage
+          path: dist/EromeSuite-*.zip
+          archive: false
+          if-no-files-found: error
+      - name: Upload the AppImage
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/EromeSuite-*.AppImage
+          archive: false
+          if-no-files-found: error
+      - name: Upload the tar.gz
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/EromeSuite-*.tar.gz
+          archive: false
           if-no-files-found: error
 
   release:
@@ -75,6 +90,8 @@ jobs:
         with:
           path: out
           merge-multiple: true
+          # the Windows and Mac files are zips: keep them as they are
+          skip-decompress: true
       - name: Checksums
         working-directory: out
         run: sha256sum EromeSuite-* > SHA256SUMS.txt && cat SHA256SUMS.txt
