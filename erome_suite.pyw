@@ -192,7 +192,7 @@ APP_NAME = "Erome Suite"
 # moves those over.
 APP_SLUG = "erome-suite"
 OLD_DIR_NAME = "Erome Suite"
-VERSION = "5.5.0"
+VERSION = "5.5.1"
 
 # Where this app's releases are published, as "owner/name" on GitHub. Used only
 # to tell the user a newer version exists. A packaged build gets it from the
@@ -5261,7 +5261,7 @@ class App:
         self.tab_library = tab
 
         top = ttk.Frame(tab)
-        top.pack(fill="x", pady=(0, 8))
+        top.pack(fill="x", pady=(0, 6))
         ttk.Label(top, text="Search").pack(side="left")
         ent = ttk.Entry(top, textvariable=self.lib_search_var, width=24)
         ent.pack(side="left", padx=(6, 12))
@@ -5290,10 +5290,9 @@ class App:
                 rb = ttk.Radiobutton(top, text=text, value=val, variable=self.lib_mode_var,
                                      command=self._lib_mode_changed)
             rb.pack(side="left", padx=(8 if val == "list" else 0, 0))
-        # packed after the List / Covers switch, so on a narrow window the
-        # summary is what gets cut short, not the switch
-        self.lib_summary = _s(ttk.Label(top, text="Open this tab to scan your library."), "Muted.TLabel")
-        self.lib_summary.pack(side="right")
+        # on its own line: the toolbar has no room left for it on a normal window
+        self.lib_summary = _s(ttk.Label(tab, text="Open this tab to scan your library."), "Muted.TLabel")
+        self.lib_summary.pack(fill="x", pady=(0, 6))
 
         cols = [
             ("title", "Title", 380, "w", True),
