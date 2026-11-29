@@ -7,6 +7,14 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+  # Dependency updates (Dependabot) and workflow changes: build and self-test
+  # all four before merging, so an update that only breaks the packaged app is
+  # caught here. Nothing is published for a pull request.
+  pull_request:
+    paths:
+      - "requirements-build.txt"
+      - "build.py"
+      - ".github/workflows/**"
 
 permissions:
   contents: read
@@ -51,7 +59,10 @@ jobs:
           curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
           APPIMAGETOOL="$PWD/appimagetool" xvfb-run -a python build.py
+      # Not for pull requests: their token cannot sign, and those builds are
+      # only a check, never published.
       - name: Record where each file was built
+        if: github.event_name != 'pull_request'
         uses: actions/attest@v4
         with:
           subject-path: dist/EromeSuite-*

@@ -1,0 +1,29 @@
+# Dependabot: one pull request a month per kind, with every update grouped.
+# The Tests workflow runs on each one, and Build does too (dependency files and
+# workflows), so a broken update shows before it is merged.
+version: 2
+updates:
+  # requirements-build.txt: the exact versions builds use. requirements.txt is
+  # unpinned and left alone.
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      python:
+        patterns: ["*"]
+    commit-message:
+      prefix: "Build dependencies"
+    labels: ["dependencies"]
+
+  # actions/checkout, setup-python, upload-artifact and so on
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "Workflows"
+    labels: ["dependencies"]
