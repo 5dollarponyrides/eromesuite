@@ -358,7 +358,7 @@ def move_old_dir(old, new):
     try:
         new.parent.mkdir(parents=True, exist_ok=True)
         old.rename(new)
-        STARTUP_NOTES.append(f"Settings moved from {old} to {new}.")
+        STARTUP_NOTES.append(f"Folder moved from {old} to {new}.")
         return
     except OSError:
         pass
