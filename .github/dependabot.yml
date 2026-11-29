@@ -14,7 +14,6 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "Build dependencies"
-    labels: ["dependencies"]
 
   # actions/checkout, setup-python, upload-artifact and so on
   - package-ecosystem: "github-actions"
@@ -26,4 +25,3 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "Workflows"
-    labels: ["dependencies"]
