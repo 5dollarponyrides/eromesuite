@@ -996,7 +996,7 @@ DEFAULT_SETTINGS = {
     "file_delay": 1.5, "album_delay": 3.0, "speed_limit_mbps": 0, "browser": "firefox",
     "auto_rename": False, "watch_clipboard": False, "ntfy_url": "", "theme": "darkly",
     "check_updates": True, "proxy": "", "schedule_time": "03:30",
-    "desktop_on_finish": False, "desktop_on_new": False, "keep_running": False,
+    "desktop_on_finish": False, "desktop_on_new": False, "discreet_notify": True, "keep_running": False,
     "watch_every_hours": 0, "watch_auto_download": False, "album_watch_days": 0,
 }
 EXPORT_KIND = "erome-suite-settings"
@@ -1203,7 +1203,7 @@ def crash_tail(limit=6000):
 
 # settings that are safe and useful in a problem report. Never the cookie, the
 # password, the notification address, the queue or the watchlist.
-REPORT_KEYS = ("desktop_on_finish", "desktop_on_new", "keep_running", "watch_every_hours",
+REPORT_KEYS = ("desktop_on_finish", "desktop_on_new", "discreet_notify", "keep_running", "watch_every_hours",
                "watch_auto_download", "media_filter", "min_video_sec", "max_video_sec",
                "path_template", "parallel", "file_delay",
                "album_delay", "speed_limit_mbps", "auto_rename", "watch_clipboard",
@@ -3503,7 +3503,7 @@ def desktop_notify(title, message):
             exe = shutil.which("notify-send")
             if not exe:
                 return False
-            cmd = [exe, "--app-name", APP_NAME, env["EST_TITLE"], env["EST_BODY"]]
+            cmd = [exe, "--app-name", env["EST_TITLE"], env["EST_TITLE"], env["EST_BODY"]]
             flags = 0
         subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, creationflags=flags)
@@ -3532,8 +3532,9 @@ class Tray:
     on the tray's own thread, so each action is handed to on_action(name) and
     the window runs it on its own thread."""
 
-    def __init__(self, on_action):
+    def __init__(self, on_action, title=lambda: APP_NAME):
         self.on_action = on_action
+        self.title = title     # what the icon is called on hover; read on each start
         self.icon = None
 
     @staticmethod
@@ -3553,12 +3554,12 @@ class Tray:
             import pystray
             act = lambda name: (lambda icon, item: self.on_action(name))   # noqa: E731
             menu = pystray.Menu(
-                pystray.MenuItem("Show " + APP_NAME, act("show"), default=True),
+                pystray.MenuItem("Show window", act("show"), default=True),
                 pystray.MenuItem("Check watchlist now", act("check")),
                 pystray.MenuItem("Start downloads", act("start")),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem("Quit", act("quit")))
-            self.icon = pystray.Icon("erome-suite", tray_image(), APP_NAME, menu)
+            self.icon = pystray.Icon("erome-suite", tray_image(), self.title(), menu)
             self.icon.run_detached()
             return True
         except Exception:
@@ -3750,6 +3751,26 @@ def run_summary(stats, elapsed):
     if stats.get("renamed"):
         extras.append(f"{stats['renamed']} video(s) renamed")
     return text + (" (" + ", ".join(extras) + ")" if extras else "")
+
+
+# Discreet wording: notifications can show on a lock screen or a shared
+# computer, so with it on (the default) they carry a plain title and only
+# counts: no app name, no site, no album, profile or uploader names.
+DISCREET_TITLE = "Downloads"
+
+
+def notify_title(discreet):
+    return DISCREET_TITLE if discreet else APP_NAME
+
+
+def discreet_done(stats, disk_full=False):
+    """The discreet version of a finished run."""
+    if disk_full:
+        return "Downloads stopped: the disk is full."
+    text = f"Downloads finished: {stats.get('files', 0)} new file(s)"
+    if stats.get("failed"):
+        text += f", {stats['failed']} failed"
+    return text + "."
 
 
 # ================================================================ login
@@ -4427,13 +4448,15 @@ def headless_run(no_liked=False, no_watchlist=False, no_queue=False):
             log(f"Watched albums: {len(watched_ids)} to look at again.")
 
     urls = list(dict.fromkeys(urls))
-    title = APP_NAME
+    discreet = bool(cfg.get("discreet_notify", True))
+    title = notify_title(discreet)
     ntfy = (cfg.get("ntfy_url") or "").strip()
     if not urls:
         log("Nothing new to download.")
         if problems and ntfy:
-            _sent, bad = send_notifications(ntfy, title,
-                                            "Scheduled run: " + "; ".join(problems) + ".")
+            _sent, bad = send_notifications(
+                ntfy, title, "Scheduled run: something needs a look. Open the app for details."
+                if discreet else "Scheduled run: " + "; ".join(problems) + ".")
             for b in bad:
                 log(f"Notification not sent to {b}.", "warn")
         return 0
@@ -4505,10 +4528,15 @@ def headless_run(no_liked=False, no_watchlist=False, no_queue=False):
             log("New files in watched albums: " + ", ".join(news) + ".")
 
     if ntfy and (stats.get("files") or stats.get("failed") or problems):
-        _sent, bad = send_notifications(
-            ntfy, title, f"{head}: {summary}."
-            + (" New files in watched albums: " + ", ".join(news) + "." if news else "")
-            + (" Also: " + "; ".join(problems) + "." if problems else ""))
+        if discreet:
+            message = (discreet_done(stats, bool(finished and finished[3]))
+                       + (" Something needs a look; open the app for details."
+                          if problems else ""))
+        else:
+            message = (f"{head}: {summary}."
+                       + (" New files in watched albums: " + ", ".join(news) + "." if news else "")
+                       + (" Also: " + "; ".join(problems) + "." if problems else ""))
+        _sent, bad = send_notifications(ntfy, title, message)
         for b in bad:
             log(f"Notification not sent to {b}.", "warn")
     return 0
@@ -5101,7 +5129,9 @@ class App:
         self.autodl_var = tk.BooleanVar(value=bool(cfg.get("watch_auto_download", False)))
         self.album_days_var = v(value=str(cfg.get("album_watch_days", 0)))
         self.watch_album_var = v()
-        self.tray = Tray(lambda name: self.q.put(("call", self._tray_action, (name,))))
+        self.discreet_var = tk.BooleanVar(value=bool(cfg.get("discreet_notify", True)))
+        self.tray = Tray(lambda name: self.q.put(("call", self._tray_action, (name,))),
+                         title=lambda: notify_title(self.discreet_var.get()))
         self._hidden = False
         self._auto_check = None      # {"new": n, "names": [...]} while one runs
         self._stop_instance = None
@@ -5167,7 +5197,7 @@ class App:
                     self.clip_var, self.ntfy_var, self.remember_cookie_var,
                     self.cookie_var, self.updates_var, self.maxdur_var,
                     self.skipwords_var, self.onlywords_var, self.proxy_var,
-                    self.desk_done_var, self.desk_watch_var, self.tray_var,
+                    self.desk_done_var, self.desk_watch_var, self.discreet_var, self.tray_var,
                     self.autowatch_var, self.autodl_var, self.album_days_var):
             var.trace_add("write", lambda *_: self._schedule_save())
         self.layout_var.trace_add("write", lambda *_: self._update_template_preview())
@@ -5946,7 +5976,14 @@ class App:
         self._check(nf, "Desktop notification when downloads finish",
                     self.desk_done_var).pack(anchor="w")
         self._check(nf, "Desktop notification when the watchlist has new albums",
-                    self.desk_watch_var).pack(anchor="w", pady=(4, 8))
+                    self.desk_watch_var).pack(anchor="w", pady=(4, 0))
+        dw = self._check(nf, "Discreet wording: a plain \"Downloads\" title and counts only",
+                         self.discreet_var)
+        dw.pack(anchor="w", pady=(4, 8))
+        Tip(dw, "For desktop and phone / chat notifications alike. Leaves out the app's "
+                "name, the site, and album, profile and uploader names, so nothing "
+                "telling shows on a lock screen or a shared computer. For example: "
+                "\"Downloads finished: 12 new file(s).\"")
         row = ttk.Frame(nf)
         row.pack(fill="x")
         ttk.Label(row, text="Phone / chat").pack(side="left")
@@ -6230,6 +6267,7 @@ class App:
             "proxy": self.proxy_var.get().strip(),
             "desktop_on_finish": bool(self.desk_done_var.get()),
             "desktop_on_new": bool(self.desk_watch_var.get()),
+            "discreet_notify": bool(self.discreet_var.get()),
             "keep_running": bool(self.tray_var.get()),
             "watch_every_hours": self._num(self.autowatch_var, 0, int, 0, 168),
             "watch_auto_download": bool(self.autodl_var.get()),
@@ -6833,13 +6871,14 @@ class App:
         self.lib_albums = []   # the library changed; rescan next time it is shown
         self.root.bell()
         self.notify(f"{head}: {summary}.", desktop=self.desk_done_var.get() and not stopped,
-                    remote=not stopped)
+                    remote=not stopped, quiet=discreet_done(stats, disk_full))
         hits, self._watch_hits = self._watch_hits, []
         if hits:
             msg = "New files in watched albums: " + ", ".join(hits[:5]) \
                 + (f" and {len(hits) - 5} more" if len(hits) > 5 else "") + "."
             self.log(msg, "ok")
-            self.notify(msg, desktop=self.desk_watch_var.get())
+            self.notify(msg, desktop=self.desk_watch_var.get(),
+                        quiet=f"New files in {len(hits)} watched album(s).")
 
     # ------------------------------------------------------------ event pump
     def poll(self):
@@ -7976,7 +8015,8 @@ class App:
         """Test every notification: the desktop one, and each address."""
         text = self.ntfy_var.get().strip()
         if self.desk_done_var.get() or self.desk_watch_var.get():
-            shown = desktop_notify(APP_NAME, "Test notification. It works.")
+            shown = desktop_notify(notify_title(self.discreet_var.get()),
+                                   "Test notification. It works.")
             self.log("Desktop notification sent." if shown else
                      "This system has no way to show desktop notifications"
                      + ("" if sys.platform.startswith(("win", "darwin")) else
@@ -7989,7 +8029,8 @@ class App:
             return
 
         def job():
-            sent, problems = send_notifications(text, APP_NAME, "Test notification. It works.")
+            sent, problems = send_notifications(text, notify_title(self.discreet_var.get()),
+                                                "Test notification. It works.")
             if sent:
                 self.post(f"Test sent to {sent} address(es).", "ok")
             for p in problems:
@@ -8447,15 +8488,20 @@ class App:
         return True
 
     # ------------------------------------------------------------ background
-    def notify(self, message, desktop=True, remote=True):
+    def notify(self, message, desktop=True, remote=True, quiet=None):
         """Tell the user something happened: a desktop notification (if asked
-        for) and the phone / chat addresses (if any), without blocking."""
+        for) and the phone / chat addresses (if any), without blocking. quiet
+        is the wording used when Discreet wording is on: counts, no names."""
+        discreet = self.discreet_var.get()
+        title = notify_title(discreet)
+        if discreet and quiet is not None:
+            message = quiet
         if desktop:
-            desktop_notify(APP_NAME, message)
+            desktop_notify(title, message)
         text = self.ntfy_var.get().strip()
         if remote and text:
             def job():
-                _sent, problems = send_notifications(text, APP_NAME, message)
+                _sent, problems = send_notifications(text, title, message)
                 for p in problems:
                     self.post(f"Notification not sent to {p}.", "warn")
             threading.Thread(target=job, daemon=True).start()
@@ -8482,7 +8528,8 @@ class App:
                                                     or self.desk_watch_var.get()):
                 self.cfg["told_hidden"] = True
                 self._schedule_save()
-                desktop_notify(APP_NAME, "Still running in the background. " + how)
+                desktop_notify(notify_title(self.discreet_var.get()),
+                               "Still running in the background. " + how)
 
     def show_window(self):
         self._hidden = False
@@ -8582,10 +8629,11 @@ class App:
                     and not (self.task and self.task.is_alive())
                     and bool(self.out_var.get().strip())
                     and not foreign_run(self.out_var.get().strip()))
-        msg = (f"{found['new']} new album(s) from {names}. "
-               + ("Downloading now." if starting else "Added to the queue."))
+        then = "Downloading now." if starting else "Added to the queue."
+        msg = f"{found['new']} new album(s) from {names}. {then}"
         self.log(msg, "ok")
-        self.notify(msg, desktop=self.desk_watch_var.get())
+        self.notify(msg, desktop=self.desk_watch_var.get(),
+                    quiet=f"{found['new']} new album(s) found. {then}")
         if starting:
             self.start()
 
@@ -8737,6 +8785,7 @@ class App:
                 "theme": self.theme_var, "check_updates": self.updates_var,
                 "proxy": self.proxy_var, "schedule_time": self.sched_var,
                 "desktop_on_finish": self.desk_done_var, "desktop_on_new": self.desk_watch_var,
+                "discreet_notify": self.discreet_var,
                 "keep_running": self.tray_var, "watch_every_hours": self.autowatch_var,
                 "watch_auto_download": self.autodl_var, "album_watch_days": self.album_days_var}
 

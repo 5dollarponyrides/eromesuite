@@ -103,7 +103,7 @@ for prof, ids in (("nightowl", ["NEWA0001", "NEWA0002"]), ("studio_k", ["OLDB000
     fake.pages[f"/www/{prof}"] = fake.listing_html(ids)
 lib = tmp / "lib"; lib.mkdir()
 (lib / mod.COMPLETED_NAME).write_text("OLDB0001\n")
-mod.save_config({"out_dir": str(lib), "welcomed": True, "watchlist": {"nightowl": {}, "studio_k": {}}, "desktop_on_finish": True, "desktop_on_new": True, "ntfy_url": f"http://127.0.0.1:{port}/eme"})
+mod.save_config({"out_dir": str(lib), "welcomed": True, "watchlist": {"nightowl": {}, "studio_k": {}}, "desktop_on_finish": True, "desktop_on_new": True, "discreet_notify": False, "ntfy_url": f"http://127.0.0.1:{port}/eme"})
 import tkinter as tk
 rt, _ = mod.make_root("darkly"); app = mod.App(rt)
 def pump(s=0.3):
@@ -149,6 +149,24 @@ app._on_done({"files": 1}, True, False); pump(0.5)
 check("stopped by you: no notification", desk == [] and Hook.got == [])
 app.desk_done_var.set(False); app._on_done({"files": 1}, False, False); wait(lambda: Hook.got, 4)
 check("desktop switched off: phone only", desk == [] and Hook.got)
+
+print("=== discreet wording ===")
+check("on by default", mod.DEFAULT_SETTINGS["discreet_notify"] is True)
+titles = []; mod.desktop_notify = lambda t, m: titles.append(t) or desk.append(m) or True
+app.discreet_var.set(True); app.desk_done_var.set(True); desk.clear(); Hook.got.clear()
+app._on_done({"files": 3, "albums_done": 1, "failed": 1, "dead": 2}, False, False); wait(lambda: Hook.got, 4); pump(0.2)
+check("finished: counts only, on the desktop and the phone", desk == ["Downloads finished: 3 new file(s), 1 failed."]
+      and Hook.got and Hook.got[-1][2] == b"Downloads finished: 3 new file(s), 1 failed.", (desk, Hook.got[-1:]))
+check("...under a plain title", titles == ["Downloads"] and Hook.got[-1][1].get("Title") == "Downloads", (titles, Hook.got[-1][1].get("Title")))
+desk.clear(); Hook.got.clear(); app._on_done({"files": 0}, False, True); wait(lambda: Hook.got, 4)
+check("disk full: says so plainly", desk == ["Downloads stopped: the disk is full."], desk)
+desk.clear(); Hook.got.clear(); app._watch_hits = ["Some explicit title (2)"]; app._on_done({"files": 2}, False, False); wait(lambda: len(Hook.got) >= 2, 4); pump(0.2)
+check("watched albums: how many, never which", "New files in 1 watched album(s)." in desk and not any(b"explicit" in g[2] for g in Hook.got) and not any("explicit" in m for m in desk), (desk, Hook.got))
+check("the window's own log still has the details", "Some explicit title" in app.log_text.get("1.0", "end"))
+check("the tray icon goes by the plain title too", app.tray.title() == "Downloads")
+app.discreet_var.set(False)
+check("...and by the app's name with it off", app.tray.title() == mod.APP_NAME)
+mod.desktop_notify = lambda t, m: desk.append(m) or True
 
 print("=== discreet: nothing pops up on this computer when the desktop ones are off ===")
 app.desk_done_var.set(False); app.desk_watch_var.set(False); desk.clear(); Hook.got.clear()

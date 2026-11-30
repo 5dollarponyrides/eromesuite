@@ -306,6 +306,13 @@ A desktop notification can pop up when downloads finish and when the watchlist
 under Settings > Notifications, so nothing pops up on a shared computer unless
 you want it to.
 
+**Discreet wording** (on unless you turn it off) applies to both the desktop and
+the phone / chat messages: they come with a plain "Downloads" title and counts
+only, such as "Downloads finished: 12 new file(s)." or "New files in 2 watched
+album(s).", never the app's name, the site, or album, profile and uploader
+names. The tray icon is called "Downloads" too. The details stay in the app's
+log. Turn it off to get the full text.
+
 To get the same messages on your phone or in a chat, put one or more addresses
 in **Phone / chat**, separated by spaces, and click **Test**. These are sent
 whether or not the desktop ones are on, so you can get messages on your phone
