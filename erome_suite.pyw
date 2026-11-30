@@ -192,7 +192,7 @@ APP_NAME = "Erome Suite"
 # moves those over.
 APP_SLUG = "erome-suite"
 OLD_DIR_NAME = "Erome Suite"
-VERSION = "5.6.1"
+VERSION = "5.6.2"
 
 # Where this app's releases are published, as "owner/name" on GitHub. Used only
 # to tell the user a newer version exists. A packaged build gets it from the
