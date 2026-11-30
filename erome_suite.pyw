@@ -9300,6 +9300,43 @@ def self_test(out_path):
         ok = ok and report["apprise_services"] > 50     # its plugins were bundled
     except Exception as e:
         report["apprise_services"], ok = f"FAILED: {e!r}", False
+    # Apprise has to actually send, not just load: a local json:// hook, and a
+    # Pushover address with made-up keys (Pushover refuses it; what matters is
+    # that nothing in the packaged app breaks on the way there).
+    try:
+        import apprise
+        import traceback
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        got = []
+
+        class _Hook(BaseHTTPRequestHandler):
+            def do_POST(self):
+                got.append(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *a):
+                pass
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), _Hook)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        results = {}
+        for label, url in (("json", f"json://127.0.0.1:{srv.server_port}/hook"),
+                           ("pushover", "pover://" + "u" * 30 + "@" + "a" * 30)):
+            try:
+                ap = apprise.Apprise()
+                added = ap.add(url)
+                sent = ap.notify(title="Self-test", body="Self-test") if added else None
+                results[label] = f"added={added} sent={sent}"
+            except Exception:
+                results[label] = "RAISED: " + traceback.format_exc()[-1500:]
+        srv.shutdown()
+        report["apprise_send"] = results
+        ok = ok and bool(got) and not any(v.startswith("RAISED") for v in results.values())
+    except Exception as e:
+        report["apprise_send"], ok = f"FAILED: {e!r}", False
     report["donate_qr"] = "ok" if qr_image("bitcoin:test") is not None else "FAILED"
     ok = ok and report["donate_qr"] == "ok"
     report["websocket_client"] = websocket_available()
