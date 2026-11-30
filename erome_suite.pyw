@@ -8027,10 +8027,10 @@ class App:
                      "phone / chat address.", "warn")
         if not text:
             return
+        title = notify_title(self.discreet_var.get())
 
         def job():
-            sent, problems = send_notifications(text, notify_title(self.discreet_var.get()),
-                                                "Test notification. It works.")
+            sent, problems = send_notifications(text, title, "Test notification. It works.")
             if sent:
                 self.post(f"Test sent to {sent} address(es).", "ok")
             for p in problems:

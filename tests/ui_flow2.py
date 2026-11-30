@@ -57,7 +57,7 @@ check("auto-rename named the videos as the album finished", (lib / "Alpha_AAAA11
 check("album with a failed file is 'partial', not done", app.rows[U("BBBB2222")]["state"] == "partial", app.rows[U("BBBB2222")])
 check("failed url recorded", len(mod.read_lines(lib / mod.FAILED_NAME)) == 1)
 check("failed album NOT marked completed", "BBBB2222" not in mod.read_lines(lib / mod.COMPLETED_NAME))
-check("ntfy push sent on finish", wait(lambda: len(posted) == 1, 3) and b"Finished" in posted[0][1], posted)
+check("ntfy push sent on finish", wait(lambda: len(posted) == 1, 3) and posted[0][1].startswith(b"Downloads finished: "), posted)
 
 print("=== requeue failed ===")
 app.clear_finished(); app.tree.selection_set(U("BBBB2222")); app.remove_selected()
