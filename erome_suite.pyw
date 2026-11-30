@@ -426,6 +426,7 @@ FILTERED_NAME = "filtered_albums.json"
 TRIMMED_NAME = "trimmed_albums.json"   # album id -> content filter it was completed under,
                                        # for albums the filter left some files out of
 GONE_NAME = "gone_albums.json"   # album id -> the day Erome no longer had the album
+LEFT_OUT_NAME = "left_out_albums.json"   # album id -> {title, uploader, date}: left out by hand
 RENAME_LOG = "rename_log.csv"
 UNDO_LOG = "undo_log.csv"
 DUP_LOG = "duplicates_log.csv"
@@ -2862,6 +2863,60 @@ def update_gone(root, gone=(), back=()):
     return changed
 
 
+# ---- albums liked and watchlist fetches leave out of the queue
+LEFT_OUT_WHY = {"you": "You left it out", "gone": "Deleted from Erome",
+                "filter": "Your content filter skips it"}
+LEFT_OUT_SHORT = {"you": "you left out", "gone": "deleted from Erome",
+                  "filter": "skipped by your content filter"}
+
+
+def read_left_out(root):
+    """Album id -> {title, uploader, date} for albums left out by hand."""
+    data = load_info(Path(root) / LEFT_OUT_NAME)
+    return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, dict)}
+
+
+def set_left_out(root, add=None, remove=()):
+    """Leave albums out of liked and watchlist fetches (add: id -> {title,
+    uploader}), or stop leaving them out. Returns True when the file changed."""
+    with _gone_lock:
+        marks = read_left_out(root)
+        today = datetime.now().strftime("%Y-%m-%d")
+        changed = False
+        for aid, info in (add or {}).items():
+            if aid and aid not in marks:
+                marks[aid] = {"title": (info or {}).get("title") or "",
+                              "uploader": (info or {}).get("uploader") or "", "date": today}
+                changed = True
+        for aid in remove:
+            changed = marks.pop(aid, None) is not None or changed
+        if changed:
+            try:
+                write_json_atomic(Path(root) / LEFT_OUT_NAME, marks)
+            except OSError:
+                return False
+    return changed
+
+
+def left_out_albums(root, signature):
+    """Album id -> why ("you", "gone" or "filter") for albums that checking the
+    liked list or a watchlist profile does not queue: left out by hand, deleted
+    from Erome, or skipped whole by the content filter as it is now (a
+    different filter makes those worth reading again). Albums already
+    downloaded are not counted as deleted or filtered: they are done anyway."""
+    root = Path(root)
+    done = set(read_lines(root / COMPLETED_NAME))
+    out = {aid: "you" for aid in read_left_out(root)}
+    for aid in read_gone(root):
+        if aid not in done:
+            out.setdefault(aid, "gone")
+    filtered = load_info(root / FILTERED_NAME)
+    for aid, sig in (filtered.items() if isinstance(filtered, dict) else ()):
+        if sig == signature and aid not in done:
+            out.setdefault(aid, "filter")
+    return out
+
+
 def check_albums_on_erome(root, albums, session, log, stop, progress=None, gap=1.0):
     """Load each album's page, one a second, to see whether Erome still has
     it. A 404 or 410 marks it deleted; a page that loads clears the mark.
@@ -3050,7 +3105,7 @@ class Worker(threading.Thread):
                     continue
                 if code in (404, 410) and album_id != "unknown":
                     update_gone(self.out_dir, gone=[album_id])
-                reason = ("album no longer exists (404)" if code == 404
+                reason = (f"deleted from Erome ({code})" if code in (404, 410)
                           else f"could not read album page: {e}")
                 self.album(album_url, "failed", reason)
                 self.log(f"[{album_url}] {reason}", "error")
@@ -4433,7 +4488,13 @@ def headless_run(no_liked=False, no_watchlist=False, no_queue=False):
     stop = threading.Event()
     completed = set(read_lines(out_dir / COMPLETED_NAME)) - filter_changed_albums(
         out_dir, filter_signature(opts_from_config(cfg, out_dir)))
-    fresh = lambda found: [u for u in found if album_id_of(u) not in completed]   # noqa: E731
+    left_out = left_out_albums(out_dir, filter_signature(opts_from_config(cfg, out_dir)))
+    fresh = lambda found: [u for u in found if album_id_of(u) not in completed   # noqa: E731
+                           and album_id_of(u) not in left_out]
+    skipped = lambda found: sum(1 for u in found if album_id_of(u) in left_out   # noqa: E731
+                                and album_id_of(u) not in completed)
+    left_note = lambda found: (f", {skipped(found)} left out" if skipped(found)   # noqa: E731
+                               else "")
     urls, problems = [], []
 
     if not no_queue:
@@ -4462,7 +4523,8 @@ def headless_run(no_liked=False, no_watchlist=False, no_queue=False):
         if found:
             new = fresh(found)
             urls += new
-            log(f"Liked albums: {len(found)} found, {len(new)} not downloaded yet.")
+            log(f"Liked albums: {len(found)} found, {len(new)} not downloaded yet"
+                f"{left_note(found)}.")
 
     watch = cfg.get("watchlist") or {}
     if not no_watchlist and watch:
@@ -4475,7 +4537,8 @@ def headless_run(no_liked=False, no_watchlist=False, no_queue=False):
                 new = fresh(found)
                 urls += new
                 results[name] = {"known": len(found), "new": len(new), "checked": stamp}
-                log(f"Profile '{name}': {len(found)} found, {len(new)} not downloaded yet.")
+                log(f"Profile '{name}': {len(found)} found, {len(new)} not downloaded "
+                    f"yet{left_note(found)}.")
         if results:
             cfg = load_config()
             wl = cfg.get("watchlist") or {}
@@ -5246,6 +5309,7 @@ class App:
         self._refresh_counts()
         self._refresh_watch_tree()
         self._refresh_watched_albums()
+        self._refresh_left_out()
         self._update_template_preview()
         self._update_login_note()
 
@@ -5346,20 +5410,71 @@ class App:
             Tip(link, f"{tip}\n{url}")
         return link
 
-    def _tree(self, parent, columns, height=8, selectmode="extended"):
-        """columns: [(id, heading, width, anchor, stretch)]"""
+    def _tree(self, parent, columns, height=8, selectmode="extended", name=None):
+        """columns: [(id, heading, width, anchor, stretch)]. With a name, the
+        widths the user drags the columns to are kept in the config."""
         frame = ttk.Frame(parent)
         tree = ttk.Treeview(frame, columns=[c[0] for c in columns], show="headings",
                             height=height, selectmode=selectmode)
+        saved = {}
+        if name:
+            saved = (self.cfg.get("column_widths") or {}).get(name)
+            saved = saved if isinstance(saved, dict) else {}
         for cid, heading, width, anchor, stretch in columns:
+            try:
+                width = max(50, min(3000, int(saved.get(cid, width))))
+            except (TypeError, ValueError):
+                pass
             tree.heading(cid, text=heading, anchor=anchor)
             tree.column(cid, width=width, minwidth=50, anchor=anchor, stretch=stretch)
+        self._resizable_columns(tree, [c[0] for c in columns],
+                                {c[0]: c[4] for c in columns}, name)
         ys = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=ys.set)
         tree.pack(side="left", fill="both", expand=True)
         ys.pack(side="left", fill="y")
         self._trees.append(tree)
         return frame, tree
+
+    def _resizable_columns(self, tree, cols, stretchy, name):
+        """Let a dragged column keep its width. Tk gives the change back to the
+        stretching column the next time the tree is laid out, unless a column
+        to the right of the dragged edge can stretch to take it. So while an
+        edge is dragged, the columns to its right stretch, and afterwards the
+        usual one does again."""
+        state = {"on": False}
+
+        def press(event):
+            if tree.identify_region(event.x, event.y) != "separator":
+                return
+            col = tree.identify_column(event.x)
+            try:
+                i = int(col.lstrip("#")) - 1
+            except ValueError:
+                return
+            if i >= len(cols) - 1:
+                return      # the last column's edge: the stretching column gives way
+            state["on"] = True
+            for j, cid in enumerate(cols):
+                tree.column(cid, stretch=j > i)
+
+        def settle():
+            for cid in cols:
+                tree.column(cid, stretch=stretchy[cid])
+            if name:
+                widths = self.cfg.get("column_widths")
+                widths = dict(widths) if isinstance(widths, dict) else {}
+                widths[name] = {cid: int(tree.column(cid, "width")) for cid in cols}
+                self.cfg["column_widths"] = widths
+                self._schedule_save()
+
+        def release(_event):
+            if state["on"]:
+                state["on"] = False
+                tree.after_idle(settle)     # after Tk's own release handling
+
+        tree.bind("<ButtonPress-1>", press, add="+")
+        tree.bind("<ButtonRelease-1>", release, add="+")
 
     def _apply_styles(self):
         """(Re)apply everything that depends on the theme. Called at start-up
@@ -5402,6 +5517,10 @@ class App:
         st.configure("Error.TLabel", foreground=p["error"])
         st.configure("Warn.TLabel", foreground=p["warn"])
         st.configure("Treeview", rowheight=base.metrics("linespace") + 12)
+        # Visible edges between the column headings, so it is clear they can
+        # be dragged wider or narrower.
+        st.configure("Treeview.Heading", relief="raised", borderwidth=1,
+                     bordercolor=p["line"], lightcolor=p["line"], darkcolor=p["line"])
         st.configure("TNotebook.Tab", padding=(10, 7))
         st.configure("TLabelframe", bordercolor=p["line"], lightcolor=p["bg"],
                      darkcolor=p["bg"])
@@ -5548,7 +5667,7 @@ class App:
             ("album", "Album", 520, "w", True),
             ("files", "Files", 70, "center", False),
             ("status", "Status", 360, "w", False),
-        ], height=5)
+        ], height=5, name="queue")
         frame.pack(fill="both", expand=True)
         self.tree.bind("<Delete>", lambda e: self.remove_selected())
         self.tree.bind("<Control-v>", lambda e: self.paste_add())
@@ -5610,7 +5729,7 @@ class App:
         ]
         self.lib_body = ttk.Frame(tab)
         self.lib_body.pack(fill="both", expand=True)
-        frame, self.lib_tree = self._tree(self.lib_body, cols, height=10)
+        frame, self.lib_tree = self._tree(self.lib_body, cols, height=10, name="library")
         self.lib_list_frame = frame
         self.lib_grid = LibraryGrid(self.lib_body, self)
         (self.lib_grid if self.lib_mode_var.get() == "grid" else frame).pack(
@@ -5647,6 +5766,7 @@ class App:
     def _build_watch_tab(self):
         tab = ttk.Frame(self.nb, padding=(12, 10))
         self.nb.add(tab, text="  Watchlist  ")
+        self.tab_watch = tab
 
         # Two sub-tabs, each list with the full height. In each, the buttons
         # and the note are packed first (at the bottom), so on a short window
@@ -5732,6 +5852,34 @@ class App:
         self.walb_tree.bind("<Delete>", lambda e: self.watch_album_remove())
         self.walb_tree.bind("<Double-1>", lambda e: self.watch_album_show())
         self.walb_tree.bind("<Button-3>", self._walb_menu)
+
+        # --- albums that checking the liked list or a profile does not queue
+        lf = ttk.Frame(self.watch_nb, padding=(8, 10))
+        self.watch_nb.add(lf, text="  Left out  ")
+        self.left_out_tab = lf
+        self._muted(lf, "Albums that checking your liked list or a watchlist profile does not "
+                        "queue, here and in the daily run: ones you left out (right-click an "
+                        "album in the queue), ones Erome deleted, and ones your content filter "
+                        "skipped. Change the filter and those are checked again. An album "
+                        "you add yourself, by its link, always downloads.",
+                    wrap=1000).pack(side="bottom", anchor="w", pady=(6, 0))
+        row = ttk.Frame(lf)
+        row.pack(side="bottom", fill="x", pady=(8, 0))
+        b = self._btn(row, "Download after all", self.left_out_restore, "info")
+        b.pack(side="left")
+        Tip(b, "Stops leaving the selected albums out and adds them to the queue.")
+        self._btn(row, "Open on Erome", self.left_out_open, "ghost").pack(side="left", padx=6)
+        self._btn(row, "Refresh", self._refresh_left_out, "ghost").pack(side="right")
+        frame, self.left_tree = self._tree(lf, [
+            ("title", "Album", 300, "w", True),
+            ("uploader", "Uploader", 140, "w", False),
+            ("id", "Album ID", 110, "center", False),
+            ("why", "Why", 220, "w", False),
+            ("since", "Since", 120, "center", False),
+        ], height=8, name="left_out")
+        frame.pack(side="top", fill="both", expand=True)
+        self.left_tree.bind("<Double-1>", lambda e: self.left_out_open())
+        self._left_view = {}
 
     # ------------------------------------------------------------ Rename tab
     def _build_rename_tab(self):
@@ -6518,6 +6666,8 @@ class App:
         if current is self.tab_library and not self.lib_albums and not self.lib_loading:
             if Path(self.out_var.get().strip()).is_dir():
                 self.refresh_library()
+        if current is self.tab_watch:
+            self._refresh_left_out()
 
     def _popup(self, event, entries):
         menu = tk.Menu(self.root, tearoff=0)
@@ -6753,7 +6903,36 @@ class App:
         if not self._downloading():
             entries.append(("Move to top", self._queue_top))
         entries.append(("Remove from queue", self.remove_selected))
+        entries.append(("Leave out of future fetches", self.leave_out_selected))
         self._popup(event, entries)
+
+    def leave_out_selected(self):
+        """Remove the selected albums from the queue and keep liked and
+        watchlist fetches (here and in the scheduled run) from adding them again."""
+        picked = {}
+        for u in self.tree.selection():
+            row, aid = self.rows.get(u), album_id_of(u)
+            if row is None or not aid or row["state"] == "active":
+                continue
+            picked[aid] = {"title": row.get("title") or "", "uploader": row.get("uploader") or ""}
+        if not picked:
+            self.log("Select albums in the queue first (not the one downloading).", "warn")
+            return
+        root = self._library_dir(must_exist=False)
+        if root is None:
+            return
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            self.log(f"Could not record it in the library folder: {e}", "error")
+            return
+        set_left_out(root, add=picked)
+        self.tree.selection_set([album_url_for(a) for a in picked
+                                 if album_url_for(a) in self.rows])
+        self.remove_selected()
+        self.log(f"Left out {len(picked)} album(s): checking your liked list or the "
+                 f"watchlist will not queue them again. Watchlist > Left out lists them.", "ok")
+        self._refresh_left_out()
 
     # ------------------------------------------------------------ listings
     def _start_listing(self, sources):
@@ -6763,8 +6942,10 @@ class App:
             return False
         root = Path(self.out_var.get().strip() or ".")
         # completed albums a different content filter left files out of are not done
+        signature = filter_signature(self._opts(str(root)))
         self._known_done = set(read_lines(root / COMPLETED_NAME)) - filter_changed_albums(
-            root, filter_signature(self._opts(str(root))))
+            root, signature)
+        self._left_out = left_out_albums(root, signature)
         self.listing = ListingJob(self.q, sources, self.cookie_var.get(),
                                   self.browser_var.get())
         self.liked_btn.configure(state="disabled")
@@ -6784,15 +6965,29 @@ class App:
             return
         # Albums that already finished cleanly would only be skipped by the
         # downloader, so leave them out of the queue unless a re-scan is wanted.
-        if self.rescan_var.get():
-            wanted = albums
-        else:
-            wanted = [u for u in albums if album_id_of(u) not in self._known_done]
+        # Albums left out (by hand, deleted from Erome, or skipped whole by the
+        # content filter as it is now) stay out too.
+        wanted, have, left = [], 0, {}
+        for u in albums:
+            aid = album_id_of(u)
+            if self.rescan_var.get():
+                wanted.append(u)
+            elif aid in self._known_done:
+                have += 1
+            elif aid in self._left_out:
+                why = self._left_out[aid]
+                left[why] = left.get(why, 0) + 1
+            else:
+                wanted.append(u)
         added = self.add_urls(wanted)
-        have = len(albums) - len(wanted)
         label = "Liked albums" if kind == "liked" else f"Profile '{name}'"
+        note = ""
+        if left:
+            note = (" Left out: " + ", ".join(f"{n} {LEFT_OUT_SHORT[w]}" for w, n in
+                                              sorted(left.items()))
+                    + " (see Watchlist > Left out).")
         self.log(f"{label}: {len(albums)} found, {have} already downloaded, "
-                 f"{added} added to the queue." + (" (stopped early)" if stopped else ""),
+                 f"{added} added to the queue." + note + (" (stopped early)" if stopped else ""),
                  "ok" if albums else "warn")
         if kind == "liked" and albums:
             self._set_login_pill(True)
@@ -6997,6 +7192,7 @@ class App:
             self.liked_btn.configure(state="normal")
             self.watch_check_btn.configure(state="normal")
             self._auto_check_done()
+            self._refresh_left_out()
         elif kind == "task_progress":
             text = f"Running: {self.task_name}, {item[1].rstrip('.').lower()}"
             self.task_lbl.configure(text=text)
@@ -7468,6 +7664,56 @@ class App:
             return
         self._start_listing([{"kind": "watch", "name": n, "url": f"{BASE}/{n}"}
                              for n in names])
+
+    # ------------------------------------------------------------ left out
+    def _refresh_left_out(self):
+        tree = self.left_tree
+        tree.delete(*tree.get_children())
+        text = self.out_var.get().strip()
+        self._left_view = {}
+        if text and Path(text).is_dir():
+            root = Path(text)
+            self._left_view = left_out_albums(root, filter_signature(self._opts(text)))
+            manual, gone = read_left_out(root), read_gone(root)
+            rows = []
+            for aid, why in self._left_view.items():
+                info = manual.get(aid) or {}
+                row = self.rows.get(album_url_for(aid)) or {}
+                title = info.get("title") or row.get("title") or "(title not known)"
+                uploader = info.get("uploader") or row.get("uploader") or ""
+                since = info.get("date", "") if why == "you" else gone.get(aid, "") \
+                    if why == "gone" else ""
+                rows.append((title.lower(), aid, (title, uploader, aid, LEFT_OUT_WHY[why],
+                                                  since)))
+            for _key, aid, values in sorted(rows):
+                tree.insert("", "end", iid=aid, values=values)
+        self.watch_nb.tab(self.left_out_tab, text=f"  Left out ({len(self._left_view)})  ")
+
+    def left_out_open(self):
+        for aid in list(self.left_tree.selection())[:5]:
+            webbrowser.open(album_url_for(aid))
+
+    def left_out_restore(self):
+        sel = [a for a in self.left_tree.selection() if a in self._left_view]
+        if not sel:
+            messagebox.showinfo(APP_NAME, "Select an album first.")
+            return
+        root = self._library_dir()
+        if root is None:
+            return
+        by = {w: [a for a in sel if self._left_view[a] == w] for w in ("you", "gone", "filter")}
+        set_left_out(root, remove=by["you"])
+        update_gone(root, back=by["gone"])
+        back = by["you"] + by["gone"]
+        added = self.add_urls([album_url_for(a) for a in back]) if back else 0
+        if back:
+            self.log(f"{len(back)} album(s) are no longer left out; {added} added to the queue.",
+                     "ok")
+        if by["filter"]:
+            self.log(f"{len(by['filter'])} album(s) are skipped by your content filter, so "
+                     f"they would be skipped again. Change the filter under Settings > "
+                     f"Downloads and the next check reads them again.", "warn")
+        self._refresh_left_out()
 
     # ------------------------------------------------------------ watched albums
     def _refresh_watched_albums(self):

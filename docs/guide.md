@@ -47,6 +47,15 @@ Right-click an album to open its page or folder, copy its link, move it to the
 top or remove it. **Remove**, **Clear finished** and **Clear all** tidy it up.
 The queue is saved, so it is still there next time.
 
+An album that can never be downloaded (a broken one, or one you just do not
+want) would otherwise come back every time **My liked albums** or a watchlist
+check runs. Right-click it > **Leave out of future fetches** to stop that. It
+then shows under Watchlist > [Left out](#left-out), where you can change your
+mind.
+
+Drag the edge between two column headings to make a column wider or narrower,
+here and in the Library list. The app remembers the widths.
+
 **Start, Pause, Stop.** Stop waits for the current piece of a file to finish;
 partial files are kept and resume next time. The two bars show the whole run
 and the current file.
@@ -113,8 +122,8 @@ checked. The marks are kept in `gone_albums.json` in the Library folder.
 
 ## Watchlist
 
-The Watchlist has two parts, each on its own sub-tab, with how many are in each
-shown on the sub-tab.
+The Watchlist has three sub-tabs, each showing how many it holds: Profiles,
+Watched albums and Left out.
 
 ### Profiles
 
@@ -161,6 +170,24 @@ for example "New files in watched albums: New set (3)".
 
 To keep the list from growing forever, Settings > Background can stop
 watching an album after a number of days with no new files.
+
+### Left out
+
+Albums that **My liked albums**, a watchlist check and the daily run do not
+queue, with the reason:
+
+- **You left it out**: right-click > **Leave out of future fetches** in the
+  queue.
+- **Deleted from Erome**: its page is gone (Erome answers 404 or 410). The app
+  notes this the first time it tries.
+- **Your content filter skips it**: nothing in it matched the filter under
+  Settings > Downloads. This only lasts while the filter stays the same: change
+  it and the next check reads those albums again, since they may qualify now.
+
+**Download after all** stops leaving the selected albums out and queues them
+(for filtered ones, change the filter instead). **Open on Erome** opens the
+album's page. An album you add yourself, by pasting its link, always
+downloads, left out or not.
 
 ## Rename
 
