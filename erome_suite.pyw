@@ -3773,6 +3773,25 @@ def discreet_done(stats, disk_full=False):
     return text + "."
 
 
+def parse_clock(text):
+    """'03:30', '3:30', '15:30', '3:30 pm', '3pm', '12:15 AM' -> 'HH:MM' (24 hour),
+    or None when it is not a time of day."""
+    m = re.fullmatch(r"(\d{1,2})(?:[:.](\d{2}))?\s*([ap])?\.?\s*(?:m\.?)?",
+                     str(text or "").strip().lower())
+    if not m or (m.group(2) is None and not m.group(3)):
+        return None
+    hour, minute = int(m.group(1)), int(m.group(2) or 0)
+    if minute > 59:
+        return None
+    if m.group(3):
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if m.group(3) == "p" else 0)
+    elif hour > 23:
+        return None
+    return f"{hour:02d}:{minute:02d}"
+
+
 # ================================================================ login
 class LoginError(Exception):
     pass
@@ -5867,6 +5886,8 @@ class App:
             side="left", padx=6)
         self._btn(row, "Create or update schedule", self.schedule_create,
                   "primary").pack(side="left")
+        self._muted(row, "24 hour, or add am / pm: 03:30, 15:30, 3:30 pm").pack(
+            side="left", padx=(10, 0))
         row = ttk.Frame(f)
         row.pack(anchor="w", pady=(6, 0), fill="x")
         self._btn(row, "Remove", self.schedule_remove, "ghost").pack(side="left")
@@ -9068,12 +9089,12 @@ class App:
 
     # ------------------------------------------------------------ schedule
     def _schedule_time(self):
-        text = self.sched_var.get().strip()
-        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", text):
-            messagebox.showinfo(APP_NAME, "Enter the time as HH:MM in 24 hour form, "
-                                          "for example 03:30.")
+        when = parse_clock(self.sched_var.get())
+        if when is None:
+            messagebox.showinfo(APP_NAME, "Enter a time such as 03:30, 15:30 or 3:30 pm.")
             return None
-        return text
+        self.sched_var.set(when)
+        return when
 
     def schedule_create(self):
         when = self._schedule_time()

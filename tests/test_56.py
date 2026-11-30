@@ -86,6 +86,14 @@ check("the section is remembered", json.loads(mod.CONFIG_PATH.read_text()).get("
 app.settings_page_var.set("Nonsense"); app._settings_page_changed()
 check("an unknown section falls back to Downloads", app.settings_page_var.get() == "Downloads")
 
+print("=== daily run time: 12 or 24 hour ===")
+for text, want in (("03:30", "03:30"), ("3:30", "03:30"), ("15:30", "15:30"), ("3:30 pm", "15:30"), ("3pm", "15:00"),
+                   ("12:15 AM", "00:15"), ("12 pm", "12:00"), ("24:00", None), ("13 pm", None), ("3", None), ("soon", None)):
+    check(f"{text!r} -> {want}", mod.parse_clock(text) == want, mod.parse_clock(text))
+check("the field says both forms work", "24 hour, or add am / pm: 03:30, 15:30, 3:30 pm" in bg, bg)
+app.sched_var.set("3:30 pm")
+check("a 12 hour time is accepted and shown as 24 hour", app._schedule_time() == "15:30" and app.sched_var.get() == "15:30")
+
 print("=== Library ===")
 app.nb.select(app.tab_library); app.refresh_library()
 check("scanned", wait(lambda: len(app.lib_albums) == 2), len(app.lib_albums))

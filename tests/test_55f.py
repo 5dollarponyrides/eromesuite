@@ -120,7 +120,7 @@ def wait(cond, s=20):
         if cond(): return True
         time.sleep(0.02)
     return False
-notes = []; app.notify = lambda msg, desktop=True, remote=True: notes.append(msg)
+notes = []; app.notify = lambda msg, desktop=True, remote=True, quiet=None: notes.append(quiet if app.discreet_var.get() and quiet else msg)
 app.nb.select(app.tab_library); app.refresh_library()
 check("library scanned", wait(lambda: len(app.lib_albums) >= 4), len(app.lib_albums))
 app.lib_search_var.set("Same title"); app._render_library()
