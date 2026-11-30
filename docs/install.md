@@ -25,6 +25,8 @@ protected your PC": click **More info**, then **Run anyway**. Some antivirus
 programs flag unsigned apps built this way. That is a false alarm, but only
 trust a copy you downloaded from the Releases page, and
 [check it](#checking-your-download) if you want to be sure.
+If you would rather not run it at all, you can
+[run the app from its source code](#running-from-source) instead.
 
 ## Mac
 
@@ -152,10 +154,59 @@ delete it yourself if you want it gone.
 
 ## Running from source
 
-Python 3.9 or newer:
+If you would rather not run a downloaded program, run the app's own code
+instead. It is the same app with the same features, and it is the code you
+can read on this page. Python itself is signed, so Windows and macOS do not
+warn about it, and antivirus programs rarely object to it.
 
-    python -m pip install -r requirements.txt
-    python erome_suite.pyw
+Your settings, library, watchlist and daily run are shared with the packaged
+app, so you can switch between the two at any time.
+
+### Windows
+
+1. Install Python 3.12 or newer from
+   [python.org](https://www.python.org/downloads/windows/). On the first
+   screen of the installer, tick **Add python.exe to PATH**.
+2. On the [Releases page](https://github.com/5dollarponyrides/eromesuite/releases/latest),
+   scroll to the bottom of the files and download **Source code (zip)**.
+   Unzip it wherever you want the app to live, for example `D:\Apps\erome-suite`.
+3. Open that folder in File Explorer, click the address bar, type `cmd` and
+   press Enter. In the black window that opens, run:
+
+       py -m pip install -r requirements.txt
+
+4. Double-click `erome_suite.pyw` to start the app. For a shortcut, right-click
+   it and pick **Show more options > Create shortcut**.
+
+### Mac
+
+1. Install Python 3.12 or newer from
+   [python.org](https://www.python.org/downloads/macos/). (Python from Homebrew
+   also works, with `brew install python-tk` as well.)
+2. Download **Source code (zip)** from the bottom of the
+   [Releases page](https://github.com/5dollarponyrides/eromesuite/releases/latest)
+   and unzip it.
+3. Open Terminal, type `cd ` (with a space), drag the unzipped folder onto the
+   Terminal window, press Enter, then run:
+
+       python3 -m pip install -r requirements.txt
+       python3 erome_suite.pyw
+
+### Linux
+
+Install Python with Tk (`sudo apt install python3-tk python3-venv` on
+Debian and Ubuntu), then in the unzipped folder:
+
+    python3 -m venv .venv
+    .venv/bin/pip install -r requirements.txt
+    .venv/bin/python erome_suite.pyw
+
+### Updating a copy you run from source
+
+The app tells you when there is a new version, just like the packaged one.
+Download the new **Source code (zip)**, replace the old folder with it, and
+run the `pip install` line again, because a new version can need new
+packages. Nothing else changes.
 
 ## Building
 

@@ -26,6 +26,10 @@ The app is not code-signed, so Windows and macOS warn the first time you open
 it. [Installing](docs/install.md) shows how to get past that, and how to check
 that your download really came from this repository.
 
+Rather not run a downloaded program? Every release also has **Source code
+(zip)**, the app's own code, which runs with Python:
+[Running from source](docs/install.md#running-from-source) walks through it.
+
 ## First run
 
 1. Choose where downloads go. This folder is your **Library**: each album gets
