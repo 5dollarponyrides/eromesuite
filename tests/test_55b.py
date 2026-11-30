@@ -103,7 +103,7 @@ for prof, ids in (("nightowl", ["NEWA0001", "NEWA0002"]), ("studio_k", ["OLDB000
     fake.pages[f"/www/{prof}"] = fake.listing_html(ids)
 lib = tmp / "lib"; lib.mkdir()
 (lib / mod.COMPLETED_NAME).write_text("OLDB0001\n")
-mod.save_config({"out_dir": str(lib), "welcomed": True, "watchlist": {"nightowl": {}, "studio_k": {}}, "ntfy_url": f"http://127.0.0.1:{port}/eme"})
+mod.save_config({"out_dir": str(lib), "welcomed": True, "watchlist": {"nightowl": {}, "studio_k": {}}, "desktop_on_finish": True, "desktop_on_new": True, "ntfy_url": f"http://127.0.0.1:{port}/eme"})
 import tkinter as tk
 rt, _ = mod.make_root("darkly"); app = mod.App(rt)
 def pump(s=0.3):
@@ -117,6 +117,7 @@ def wait(cond, s=8):
         time.sleep(0.02)
     return False
 desk = []; mod.desktop_notify = lambda t, m: desk.append(m) or True
+check("desktop pop-ups are off unless turned on (shared computers)", mod.DEFAULT_SETTINGS["desktop_on_finish"] is False and mod.DEFAULT_SETTINGS["desktop_on_new"] is False)
 starts = []; app.start = lambda: starts.append(1)
 pump()
 check("automatic checks are off by default", app.auto_check() is False and not app.listing)
@@ -148,6 +149,16 @@ app._on_done({"files": 1}, True, False); pump(0.5)
 check("stopped by you: no notification", desk == [] and Hook.got == [])
 app.desk_done_var.set(False); app._on_done({"files": 1}, False, False); wait(lambda: Hook.got, 4)
 check("desktop switched off: phone only", desk == [] and Hook.got)
+
+print("=== discreet: nothing pops up on this computer when the desktop ones are off ===")
+app.desk_done_var.set(False); app.desk_watch_var.set(False); desk.clear(); Hook.got.clear()
+app.test_ntfy(); wait(lambda: Hook.got, 4); pump(0.2)
+check("Test with both off: phone only, no pop-up", desk == [] and Hook.got, (desk, Hook.got))
+app.cfg.pop("told_hidden", None); real_start = app.tray.start; app.tray.start = lambda: True
+app.hide_window(); pump(0.3); app.tray.start = real_start
+check("closing to the tray: no 'still running' pop-up either", desk == [] and "Still running in the background" in app.log_text.get("1.0", "end"), desk)
+app.show_window(); pump(0.2); app.cfg.pop("told_hidden", None)
+app.desk_watch_var.set(True)
 
 print("=== in the window: close to the background ===")
 check("Keep running is off by default", app.tray_var.get() is False)

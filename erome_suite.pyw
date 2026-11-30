@@ -996,7 +996,7 @@ DEFAULT_SETTINGS = {
     "file_delay": 1.5, "album_delay": 3.0, "speed_limit_mbps": 0, "browser": "firefox",
     "auto_rename": False, "watch_clipboard": False, "ntfy_url": "", "theme": "darkly",
     "check_updates": True, "proxy": "", "schedule_time": "03:30",
-    "desktop_on_finish": True, "desktop_on_new": True, "keep_running": False,
+    "desktop_on_finish": False, "desktop_on_new": False, "keep_running": False,
     "watch_every_hours": 0, "watch_auto_download": False, "album_watch_days": 0,
 }
 EXPORT_KIND = "erome-suite-settings"
@@ -5094,8 +5094,8 @@ class App:
         self.skipwords_var = v(value=cfg.get("skip_words", ""))
         self.onlywords_var = v(value=cfg.get("only_words", ""))
         self.proxy_var = v(value=cfg.get("proxy", ""))
-        self.desk_done_var = tk.BooleanVar(value=bool(cfg.get("desktop_on_finish", True)))
-        self.desk_watch_var = tk.BooleanVar(value=bool(cfg.get("desktop_on_new", True)))
+        self.desk_done_var = tk.BooleanVar(value=bool(cfg.get("desktop_on_finish", False)))
+        self.desk_watch_var = tk.BooleanVar(value=bool(cfg.get("desktop_on_new", False)))
         self.tray_var = tk.BooleanVar(value=bool(cfg.get("keep_running", False)))
         self.autowatch_var = v(value=str(cfg.get("watch_every_hours", 0)))
         self.autodl_var = tk.BooleanVar(value=bool(cfg.get("watch_auto_download", False)))
@@ -5953,8 +5953,10 @@ class App:
         ttk.Entry(row, textvariable=self.ntfy_var).pack(side="left", fill="x",
                                                         expand=True, padx=6)
         self._btn(row, "Test", self.test_ntfy, "ghost").pack(side="left")
-        self._muted(nf, "Optional. Sends the same messages to your phone or a chat. Put "
-                        "in one address per service, separated by spaces, then click Test.\n"
+        self._muted(nf, "Optional. Sends the same messages to your phone or a chat, "
+                        "whether or not the desktop ones above are on, so nothing pops up "
+                        "on this computer. Put in one address per service, separated by "
+                        "spaces, then click Test.\n"
                         "ntfy: https://ntfy.sh/your-topic, or your own ntfy server's address.\n"
                         "Pushover, Discord, Telegram, email, Gotify and about 100 more: an "
                         "Apprise address, such as pover://user_key@app_token or "
@@ -7973,12 +7975,16 @@ class App:
     def test_ntfy(self):
         """Test every notification: the desktop one, and each address."""
         text = self.ntfy_var.get().strip()
-        shown = desktop_notify(APP_NAME, "Test notification. It works.")
-        self.log("Desktop notification sent." if shown else
-                 "This system has no way to show desktop notifications"
-                 + ("" if sys.platform.startswith(("win", "darwin")) else
-                    " (install notify-send, often in a package called libnotify-bin)") + ".",
-                 "ok" if shown else "warn")
+        if self.desk_done_var.get() or self.desk_watch_var.get():
+            shown = desktop_notify(APP_NAME, "Test notification. It works.")
+            self.log("Desktop notification sent." if shown else
+                     "This system has no way to show desktop notifications"
+                     + ("" if sys.platform.startswith(("win", "darwin")) else
+                        " (install notify-send, often in a package called libnotify-bin)")
+                     + ".", "ok" if shown else "warn")
+        elif not text:
+            self.log("Nothing to test: desktop notifications are off and there is no "
+                     "phone / chat address.", "warn")
         if not text:
             return
 
@@ -8472,7 +8478,8 @@ class App:
             self._hidden = True
             self.log("Still running in the background. Watchlist checks and downloads "
                      "carry on. " + how, "dim")
-            if not self.cfg.get("told_hidden"):
+            if not self.cfg.get("told_hidden") and (self.desk_done_var.get()
+                                                    or self.desk_watch_var.get()):
                 self.cfg["told_hidden"] = True
                 self._schedule_save()
                 desktop_notify(APP_NAME, "Still running in the background. " + how)

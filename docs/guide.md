@@ -302,11 +302,14 @@ and your watched albums. Pick a time and click **Create or update schedule**.
 ## Notifications
 
 A desktop notification can pop up when downloads finish and when the watchlist
-(or a watched album) has something new. Turn each on or off under Settings >
-Notifications.
+(or a watched album) has something new. Both are off until you turn them on
+under Settings > Notifications, so nothing pops up on a shared computer unless
+you want it to.
 
 To get the same messages on your phone or in a chat, put one or more addresses
-in **Phone / chat**, separated by spaces, and click **Test**:
+in **Phone / chat**, separated by spaces, and click **Test**. These are sent
+whether or not the desktop ones are on, so you can get messages on your phone
+with nothing showing on the computer:
 
 - [ntfy](https://ntfy.sh/): `https://ntfy.sh/your-topic`, or your own ntfy
   server's address. Install the ntfy app on your phone and subscribe to the
