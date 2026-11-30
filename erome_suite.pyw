@@ -9332,6 +9332,22 @@ def self_test(out_path):
                 results[label] = f"added={added} sent={sent}"
             except Exception:
                 results[label] = "RAISED: " + traceback.format_exc()[-1500:]
+        # the way the window's Test button runs: a background thread, and (in
+        # the packaged Windows app started by double-click) no stdout or stderr
+        def no_console():
+            saved = sys.stdout, sys.stderr
+            sys.stdout = sys.stderr = None
+            try:
+                ap = apprise.Apprise()
+                ap.add("pover://" + "u" * 30 + "@" + "a" * 30 + "/somephone")
+                results["no_console"] = f"sent={ap.notify(title='Self-test', body='Self-test')}"
+            except Exception:
+                results["no_console"] = "RAISED: " + traceback.format_exc()[-3000:]
+            finally:
+                sys.stdout, sys.stderr = saved
+        t = threading.Thread(target=no_console)
+        t.start()
+        t.join(60)
         srv.shutdown()
         report["apprise_send"] = results
         ok = ok and bool(got) and not any(v.startswith("RAISED") for v in results.values())
