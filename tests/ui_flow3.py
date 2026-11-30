@@ -110,7 +110,7 @@ app.forget_login()
 cfg = json.loads(mod.CONFIG_PATH.read_text())
 check("forget removes cookie and password", "saved_cookie" not in cfg and "login_secret" not in cfg, list(cfg))
 app.sched_var.set("25:99"); app.schedule_create()
-check("bad time rejected", any("HH:MM" in a for a in asked), asked)
+check("bad time rejected", any("3:30 pm" in a for a in asked), asked)
 installed = []
 mod.schedule_install = lambda when, argv: installed.append((when, argv)) or (True, "cron", "")
 app.sched_var.set("03:30"); app.schedule_create()
