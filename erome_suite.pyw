@@ -4366,6 +4366,44 @@ class RunLogFile:
                 pass
 
 
+RUN_LOG_LINE = re.compile(r"^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)  (ERROR|WARN |     )  (.*)$")
+RUN_LOG_START = "scheduled run starting"
+RUN_LOG_ENDS = ("Scheduled run finished", "Disk full, run stopped", "Nothing new to download",
+                "Skipping this run", "Interrupted")
+
+
+def read_run_log(path, offset, limit=400):
+    """Lines scheduled runs added to the run log after byte `offset`, as
+    (date, time, message, level). Returns (lines, new offset). Only whole
+    lines are read; a log that got smaller was rotated, so it is read from
+    the start."""
+    try:
+        size = Path(path).stat().st_size
+    except OSError:
+        return [], 0
+    if not 0 <= offset <= size:
+        offset = 0
+    if offset == size:
+        return [], size
+    try:
+        with open(path, "rb") as f:
+            f.seek(offset)
+            data = f.read(size - offset)
+    except OSError:
+        return [], offset
+    end = data.rfind(b"\n")
+    if end < 0:
+        return [], offset
+    data = data[:end + 1]
+    lines = []
+    for raw in data.decode("utf-8", "replace").splitlines():
+        m = RUN_LOG_LINE.match(raw)
+        if m:
+            level = {"ERROR": "error", "WARN ": "warn"}.get(m.group(3), "info")
+            lines.append((m.group(1), m.group(2), m.group(4), level))
+    return lines[-limit:], offset + len(data)
+
+
 def headless_run(no_liked=False, no_watchlist=False, no_queue=False):
     """Everything the window would do for a routine top-up, with no window:
     the saved queue, new albums from your liked list, new albums from the
@@ -5097,6 +5135,7 @@ class App:
         self.plan_root = self.undo_root = None
         self._known_done = set()
         self._ticks = 0
+        self._run_log_open = False      # a scheduled run shown in the activity log has not ended yet
         self.rows = {}              # queue: album url -> {state, title, uploader, folder, files}
         self.lib_albums = []
         self.lib_view = []
@@ -5874,7 +5913,8 @@ class App:
                        "saved queue, your liked list, every watchlist profile and your "
                        "watched albums. It uses "
                        "the settings saved here, sends your notifications if any are set, and "
-                       f"writes {RUN_LOG} in the library folder. The PC has to be on and "
+                       f"writes {RUN_LOG} in the library folder; the activity log here shows "
+                       "it too. The PC has to be on and "
                        "you have to be signed in at that time."
                        + ("" if sys.platform.startswith("win") else
                           " Uses launchd." if sys.platform == "darwin" else
@@ -6225,12 +6265,13 @@ class App:
         ys.pack(side="left", fill="y")
 
     # ------------------------------------------------------------ logging
-    def log(self, msg, level="info"):
-        """UI thread only. Other threads use self.post()."""
+    def log(self, msg, level="info", when=None):
+        """UI thread only. Other threads use self.post(). `when` replaces the
+        time shown (for lines copied from the scheduled run's log)."""
         t = self.log_text
         at_end = t.yview()[1] >= 0.999
         t.configure(state="normal")
-        t.insert("end", time.strftime("%H:%M:%S  "), ("time",))
+        t.insert("end", (when or time.strftime("%H:%M:%S")) + "  ", ("time",))
         t.insert("end", f"{msg}\n", (level,) if level in ("ok", "error", "warn", "dim") else ())
         self._log_lines += 1
         if self._log_lines > MAX_LOG_LINES:
@@ -8591,6 +8632,47 @@ class App:
             except tk.TclError:
                 pass
         self._later("autowatch", 60_000, self._auto_tick)
+        self._later("runlog", 2000, self._run_log_tick)
+
+    def _run_log_tick(self):
+        try:
+            self.pull_run_log()
+        finally:
+            self._later("runlog", 30_000, self._run_log_tick)
+
+    def pull_run_log(self):
+        """Copy what scheduled runs wrote to the run log into the activity log:
+        everything since this window last looked, or, the first time for a
+        library, the most recent run. Returns the number of lines shown."""
+        out = self.out_var.get().strip()
+        if not out:
+            return 0
+        path = Path(out) / RUN_LOG
+        seen = self.cfg.get("run_log_seen") or {}
+        known = isinstance(seen, dict) and seen.get("path") == str(path)
+        try:
+            offset = int(seen.get("offset") or 0) if known else 0
+        except (TypeError, ValueError):
+            offset = 0
+        lines, new = read_run_log(path, offset)
+        if not known:
+            starts = [i for i, ln in enumerate(lines) if RUN_LOG_START in ln[2]]
+            lines = lines[starts[-1]:] if starts else []
+        if not known or new != offset:
+            self.cfg["run_log_seen"] = {"path": str(path), "offset": new}
+            self._schedule_save()
+        for date, clock, msg, level in lines:
+            if RUN_LOG_START in msg:
+                self._run_log_open = True
+                self.log(f"Scheduled run, {date} (from {RUN_LOG}):", "dim", when=clock)
+                continue
+            if not self._run_log_open:
+                self._run_log_open = True
+                self.log(f"Scheduled run, {date}, continued:", "dim", when=clock)
+            self.log("   " + msg, level, when=clock)
+            if msg.startswith(RUN_LOG_ENDS):
+                self._run_log_open = False
+        return len(lines)
 
     def _auto_tick(self):
         try:

@@ -292,7 +292,10 @@ and your watched albums. Pick a time and click **Create or update schedule**.
 
 - It uses the settings saved in the app, and sends your notifications if any
   are set.
-- It writes `erome_suite_run.log` in the Library; **Open run log** shows it.
+- It writes `erome_suite_run.log` in the Library; **Open run log** shows it. The activity
+  log at the bottom of the window shows the same lines: a run that happened while the app
+  was closed appears there the next time you open it, and one that happens while it is
+  open appears within half a minute.
 - The PC has to be on, and you signed in, at that time.
 - It uses Task Scheduler on Windows (a task named `erome-suite-run`), launchd
   on a Mac, and a systemd timer or cron on Linux.

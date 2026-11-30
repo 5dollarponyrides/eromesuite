@@ -123,5 +123,34 @@ app.watch_entry_var.set("someone"); app.watch_add(); pump(0.1)
 check("adding a profile updates its count", app.watch_nb.tab(app.watch_profiles_tab, "text").strip() == "Profiles (1)")
 app.lib_tree.selection_set(gap); app.lib_toggle_watch(); pump(0.1)
 check("watching an album updates the other count", app.watch_nb.tab(app.watch_albums_tab, "text").strip() == "Watched albums (1)")
+print("=== scheduled runs show in the activity log ===")
+rl = lib / mod.RUN_LOG
+def run_lines(day, clock, extra=()):
+    return "".join(f"{day} {clock}  {tag}  {msg}\n" for tag, msg in
+                   [("     ", f"Erome Suite 5.6.2 scheduled run starting. Library: {lib}"), *extra])
+rl.write_text(run_lines("2026-11-28", "22:20:00", [("     ", "Nothing new to download.")])
+              + run_lines("2026-11-29", "22:20:01", [("     ", "Downloading 1 album(s)."),
+                                                      ("WARN ", "Notification not sent to pover://."),
+                                                      ("     ", "Scheduled run finished: 1 album, 2 files.")])
+              + "2026-11-29 22:21:00         half a line still being writ")
+app.clear_log()
+shown = app.pull_run_log(); txt = app.log_text.get("1.0", "end")
+check("first look at a library: only the most recent run", shown == 4 and "2026-11-28" not in txt and "Scheduled run, 2026-11-29" in txt, (shown, txt))
+check("the times are the run's own", "22:20:01  Scheduled run, 2026-11-29" in txt and "22:20:01     Scheduled run finished" in txt, txt)
+check("warnings keep their colour", "warn" in app.log_text.tag_names(app.log_text.search("Notification not sent", "1.0")))
+check("a half-written line waits", "half a line" not in txt)
+check("where it got to is remembered", app.cfg.get("run_log_seen", {}).get("path") == str(rl))
+check("nothing new: nothing shown", app.pull_run_log() == 0)
+with open(rl, "a") as f:
+    f.write("ten\n" + run_lines("2026-11-30", "22:20:00", [("     ", "Scheduled run finished: 2 albums.")]))
+app.clear_log(); shown = app.pull_run_log(); txt = app.log_text.get("1.0", "end")
+check("a later run shows, with the finished half line", shown == 3 and "half a line still being written" in txt and "Scheduled run, 2026-11-30" in txt, (shown, txt))
+check("a line from a run shown earlier gets a 'continued' heading", "Scheduled run, 2026-11-29, continued:" in txt and "2026-11-29 (from" not in txt, txt)
+rl.write_text(run_lines("2026-12-01", "03:30:00", [("     ", "Nothing new to download.")]))
+app.clear_log(); shown = app.pull_run_log(); txt = app.log_text.get("1.0", "end")
+check("a rotated (smaller) log is read from the start", shown == 2 and "Scheduled run, 2026-12-01" in txt, (shown, txt))
+lines, off = mod.read_run_log(tmp / "missing.log", 5)
+check("no log file: nothing, offset 0", lines == [] and off == 0)
+
 app.quit_app(); pump(0.3)
 check.done()
