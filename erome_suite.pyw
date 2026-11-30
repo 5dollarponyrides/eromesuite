@@ -192,7 +192,7 @@ APP_NAME = "Erome Suite"
 # moves those over.
 APP_SLUG = "erome-suite"
 OLD_DIR_NAME = "Erome Suite"
-VERSION = "5.6.0"
+VERSION = "5.6.1"
 
 # Where this app's releases are published, as "owner/name" on GitHub. Used only
 # to tell the user a newer version exists. A packaged build gets it from the
@@ -3406,6 +3406,27 @@ def apprise_available():
         return False
 
 
+APPRISE_BUILDER_URL = "https://appriseit.com/url-builder/"
+APPRISE_SERVICES_URL = "https://github.com/caronc/apprise/wiki"
+
+
+def notify_label(url):
+    """How an address is named in the log: the kind of service, plus the server
+    when it is a real host name. Many services keep a token where the host would
+    be (pover://user@token), so anything without a dot is left out."""
+    if "://" not in url:
+        return "an address without ://"
+    kind = url.split("://", 1)[0].lower()
+    try:
+        host = urlparse(url).hostname or ""
+    except ValueError:
+        host = ""
+    looks_like_host = re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}", host) is not None
+    if host and (kind in ("http", "https") or looks_like_host):
+        return scrub(f"{kind}://{host}")
+    return f"{kind}://"
+
+
 def send_notifications(text, title, message):
     """Send to every address in text. Returns (sent, problems): how many went
     out, and one sentence per address that did not. Never raises."""
@@ -3415,8 +3436,7 @@ def send_notifications(text, title, message):
     except Exception:
         apprise = None
     for url in split_notify_urls(text):
-        shown = scrub(url.split("://", 1)[0] + "://" + urlparse(url).hostname
-                      if "://" in url and urlparse(url).hostname else url[:12] + "...")
+        shown = notify_label(url)
         handled = False
         if apprise is not None:
             try:
@@ -3437,8 +3457,9 @@ def send_notifications(text, title, message):
                 else:
                     problems.append(f"{shown}: could not reach it")
             elif apprise is None:
-                problems.append(f"{shown}: this kind of address needs the apprise package "
-                                "(pip install apprise)")
+                problems.append(f"{shown}: the apprise package is not installed in the Python "
+                                "running this app, so only ntfy addresses work. Install it with "
+                                "python -m pip install apprise, then restart the app")
             else:
                 problems.append(f"{shown}: not an address Apprise understands")
     return sent, problems
@@ -5225,6 +5246,17 @@ class App:
             lbl.configure(wraplength=wrap)
         return lbl
 
+    def _link(self, parent, text, url, tip=None):
+        """A label that looks and acts like a web link."""
+        link = _s(ttk.Label(parent, text=text, cursor="hand2"), "Link.TLabel")
+        link.bind("<Button-1>", lambda e: webbrowser.open(url))
+        link.bind("<Enter>", lambda e: _s(link, "LinkHover.TLabel"))
+        link.bind("<Leave>", lambda e: _s(link, "Link.TLabel"))
+        link.url = url
+        if tip:
+            Tip(link, f"{tip}\n{url}")
+        return link
+
     def _tree(self, parent, columns, height=8, selectmode="extended"):
         """columns: [(id, heading, width, anchor, stretch)]"""
         frame = ttk.Frame(parent)
@@ -5921,11 +5953,28 @@ class App:
         ttk.Entry(row, textvariable=self.ntfy_var).pack(side="left", fill="x",
                                                         expand=True, padx=6)
         self._btn(row, "Test", self.test_ntfy, "ghost").pack(side="left")
-        self._muted(nf, "Optional. Addresses to send the same messages to, separated by "
-                        "spaces: ntfy (https://ntfy.sh/your-topic or your own server), "
-                        "Discord, Telegram, email, Pushover and many more. Search "
-                        "\"Apprise supported notifications\" for the address formats.",
+        self._muted(nf, "Optional. Sends the same messages to your phone or a chat. Put "
+                        "in one address per service, separated by spaces, then click Test.\n"
+                        "ntfy: https://ntfy.sh/your-topic, or your own ntfy server's address.\n"
+                        "Pushover, Discord, Telegram, email, Gotify and about 100 more: an "
+                        "Apprise address, such as pover://user_key@app_token or "
+                        "discord://webhook_id/webhook_token.",
                     wrap=WIDE).pack(anchor="w", pady=(4, 0))
+        row = ttk.Frame(nf)
+        row.pack(anchor="w", pady=(4, 0))
+        self.notify_links = [
+            self._link(row, "Build an address", APPRISE_BUILDER_URL,
+                       "Pick a service, fill in its fields, and copy the address it makes."),
+            self._link(row, "Every service and its format", APPRISE_SERVICES_URL,
+                       "The Apprise wiki: one page per service with what each part means."),
+        ]
+        for i, link in enumerate(self.notify_links):
+            link.pack(side="left", padx=(0 if i == 0 else 18, 0))
+        if not apprise_available():
+            self._muted(nf, "Only ntfy addresses work right now: the apprise package is not "
+                            "installed in the Python running this app. Install it with "
+                            "python -m pip install apprise, then restart the app.",
+                        wrap=WIDE).pack(anchor="w", pady=(6, 0))
         tf = ttk.LabelFrame(cols["App", 0], text="Look", padding=(12, 8))
         tf.pack(fill="x", pady=(0, 10))
         row = ttk.Frame(tf)

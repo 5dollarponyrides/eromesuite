@@ -311,8 +311,17 @@ in **Phone / chat**, separated by spaces, and click **Test**:
 - [ntfy](https://ntfy.sh/): `https://ntfy.sh/your-topic`, or your own ntfy
   server's address. Install the ntfy app on your phone and subscribe to the
   same topic.
-- Discord, Telegram, email, Pushover and
-  [many more](https://github.com/caronc/apprise/wiki) in the address formats
-  Apprise uses, for example `discord://webhook_id/webhook_token`.
+- Pushover, Discord, Telegram, email, Gotify and about 100 more, as an Apprise
+  address, for example `pover://user_key@app_token` or
+  `discord://webhook_id/webhook_token`. The easiest way to get one right is the
+  [Apprise URL builder](https://appriseit.com/url-builder/): pick the service,
+  fill in its fields and copy the address. The
+  [Apprise wiki](https://github.com/caronc/apprise/wiki) has a page per service.
+  Both are linked under the field.
+
+The downloaded app includes Apprise. Running from source, it needs
+`python -m pip install apprise` (or `python -m pip install -r requirements.txt`
+for everything); until then only ntfy addresses work, and Settings >
+Notifications says so.
 
 The scheduled run sends its summary to the same addresses.

@@ -35,6 +35,18 @@ check("a failing address is reported without its password", sent == 0 and bad an
 sent, bad = mod.send_notifications(f"http://127.0.0.1:1/nothing-listens", "T", "M")
 check("an unreachable ntfy address is reported", sent == 0 and bad and "could not reach" in bad[0], bad)
 check("nothing set: nothing sent, nothing reported", mod.send_notifications("", "T", "M") == (0, []))
+pover = "pover://Z9NAQUSERKEY0000@appcjp3fy5de2x5v92d87iw9t4w8bo/phone"
+check("a Pushover address is named without its key or token", mod.notify_label(pover) == "pover://", mod.notify_label(pover))
+check("a server address keeps its host name", mod.notify_label("https://ntfy.example.com/eme") == "https://ntfy.example.com"
+      and mod.notify_label("gotify://push.example.com/TOKEN123") == "gotify://push.example.com")
+import builtins
+real_import = builtins.__import__
+builtins.__import__ = lambda n, *a, **k: (_ for _ in ()).throw(ImportError(n)) if n == "apprise" else real_import(n, *a, **k)
+sent, bad = mod.send_notifications(pover, "T", "M")
+no_apprise = not mod.apprise_available()
+builtins.__import__ = real_import
+check("without apprise: says how to install it, never shows the token", no_apprise and sent == 0 and bad
+      and "python -m pip install apprise" in bad[0] and "appcjp3fy" not in bad[0] and "Z9NAQ" not in bad[0], bad)
 
 print("=== desktop notifications ===")
 calls = []

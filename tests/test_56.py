@@ -73,6 +73,14 @@ bg = texts(app.settings_pages["Background"])
 check("Background has the watchlist timer and the daily run", "Check the watchlist every" in bg and "Create or update schedule" in bg, bg)
 check("Downloads has the filters, layout, speed and proxy", all(t in texts(app.settings_pages["Downloads"]) for t in ("Content", "File layout", "Speed and politeness", "Proxy")))
 check("App has the theme, export and updates", all(t in texts(app.settings_pages["App"]) for t in ("Theme", "Export...", "Updates and help")))
+nt = texts(app.settings_pages["Notifications"])
+check("Notifications links to the Apprise address builder and the service list",
+      [l.url for l in app.notify_links] == [mod.APPRISE_BUILDER_URL, mod.APPRISE_SERVICES_URL]
+      and "Build an address" in nt and "pover://user_key@app_token" in " ".join(nt), nt)
+app.show_settings("Notifications"); pump(0.15)
+opened = []; real_open = mod.webbrowser.open; mod.webbrowser.open = opened.append
+app.notify_links[0].event_generate("<Button-1>"); pump(0.1); mod.webbrowser.open = real_open
+check("clicking the builder link opens it", opened == [mod.APPRISE_BUILDER_URL], opened)
 app.show_settings("Background"); app._save_config()
 check("the section is remembered", json.loads(mod.CONFIG_PATH.read_text()).get("settings_page") == "Background")
 app.settings_page_var.set("Nonsense"); app._settings_page_changed()
