@@ -127,6 +127,34 @@ def self_test():
     if report.get("update_repo", "") != REPO:
         sys.exit(f"The built app reports update repository {report.get('update_repo')!r}, "
                  f"expected {REPO!r}. Not packaging.")
+    if WIN:
+        self_test_as_downloaded()
+
+
+def self_test_as_downloaded():
+    """Windows: run it again the way people do: unzipped from a browser download
+    (every file marked as from the internet) into a folder with a space in it."""
+    where = WORK / "Downloads" / "eme tools" / NAME
+    shutil.rmtree(where.parent, ignore_errors=True)
+    shutil.copytree(DIST / NAME, where)
+    for f in where.rglob("*"):
+        if f.is_file():
+            try:
+                with open(f"{f}:Zone.Identifier", "w") as ads:
+                    ads.write("[ZoneTransfer]\nZoneId=3\n")
+            except OSError:
+                pass
+    report_path = WORK / "self-test-downloaded.json"
+    proc = subprocess.run([str(where / f"{NAME}.exe"), "--self-test", str(report_path)],
+                          timeout=120, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL)
+    report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.exists() else {}
+    print("From a downloaded copy in a folder with a space:")
+    print(json.dumps(report, indent=2))
+    if proc.returncode != 0 or not report.get("ok"):
+        sys.exit(f"Self-test of the downloaded-style copy failed (exit {proc.returncode}). "
+                 "Not packaging.")
+    shutil.rmtree(where.parent, ignore_errors=True)
 
 
 def make_appimage():

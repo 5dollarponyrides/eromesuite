@@ -3449,7 +3449,8 @@ def send_notifications(text, title, message):
                         problems.append(f"{shown}: the service did not accept it")
             except Exception as e:
                 handled = True
-                problems.append(f"{shown}: {scrub(e)[:120]}")
+                record_crash("sending a notification", type(e), e, e.__traceback__)
+                problems.append(f"{shown}: {scrub(e)[:120]} (details in crash.log)")
         if not handled:
             if url.lower().startswith(("http://", "https://")):
                 if send_ntfy(url, title, message):
