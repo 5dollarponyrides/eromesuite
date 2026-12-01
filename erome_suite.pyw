@@ -1351,7 +1351,8 @@ def fetch_listing_albums(session, listing_base, log, stop_event, login_hint=Fals
             log(f"Request failed on page {page}: {e}")
             break
         if r.status_code != 200:
-            log(f"HTTP {r.status_code} on {url}, stopping.")
+            log(f"HTTP {r.status_code} on {url}, stopping."
+                + (f" [{throttle_details(r)}]" if r.status_code in (429, 503) else ""))
             break
         soup = BeautifulSoup(r.text, "html.parser")
         links = [urljoin(BASE, a["href"]) for a in soup.select("a.album-link[href]")]
@@ -1464,9 +1465,27 @@ class DeadFile(Exception):
 class Throttled(Exception):
     """The server asked us to slow down (HTTP 429 / 503)."""
 
-    def __init__(self, wait):
+    def __init__(self, wait, detail=""):
         super().__init__(f"server asked us to slow down ({wait}s)")
         self.wait = wait
+        self.detail = detail
+
+
+THROTTLE_HEADER_RE = re.compile(
+    r"^(retry-after|x-?ratelimit-.*|ratelimit.*|server|cf-ray|cf-mitigated|date)$", re.I)
+
+
+def throttle_details(resp):
+    """What the server said along with a 429 or 503: how long to wait, any
+    rate-limit numbers, and who sent it (Cloudflare or Erome's own server).
+    Goes into the log line so it can be copied and looked at later."""
+    headers = getattr(resp, "headers", None)
+    if not headers:
+        return ""
+    keep = [f"{k.lower()}: {v}" for k, v in headers.items() if THROTTLE_HEADER_RE.match(k)]
+    if not headers.get("retry-after"):
+        keep.insert(0, "no retry-after")
+    return f"HTTP {resp.status_code}; " + "; ".join(keep)
 
 
 class DiskFull(Exception):
@@ -1579,7 +1598,7 @@ def download_file(session, url, dest, ctl, progress_cb=None, limiter=None):
         if r.status_code in (429, 503):
             ra = (r.headers.get("retry-after") or "").strip()
             wait = int(ra) if ra.isdigit() else 30
-            raise Throttled(min(max(wait, 5), 300))
+            raise Throttled(min(max(wait, 5), 300), throttle_details(r))
         r.raise_for_status()
 
         # size: prefer Content-Range total (206), fall back to Content-Length
@@ -1684,7 +1703,8 @@ def download_candidates(session, candidates, dest, ctl, progress_cb, log,
                     on_throttle()
                 if throttles > MAX_THROTTLE_WAITS:
                     raise
-                log(f"  server asked us to slow down, waiting {e.wait}s...", "warn")
+                log(f"  server asked us to slow down, waiting {e.wait}s..."
+                    + (f" [{e.detail}]" if e.detail else ""), "warn")
                 ctl.sleep(e.wait)
                 continue  # does not count as an attempt
             except RestartDownload as e:
@@ -2930,11 +2950,12 @@ def check_albums_on_erome(root, albums, session, log, stop, progress=None, gap=1
         code = None
         for attempt in range(3):
             try:
-                code = session.get(url, timeout=30).status_code
+                resp = session.get(url, timeout=30)
+                code = resp.status_code
             except Exception:
-                code = None
+                resp = code = None
             if code in (429, 503) and attempt < 2:
-                log("  Erome asked us to slow down, waiting 30s...", "warn")
+                log(f"  Erome asked us to slow down, waiting 30s... [{throttle_details(resp)}]", "warn")
                 if stop.wait(30):
                     break
                 continue
@@ -3098,8 +3119,9 @@ class Worker(threading.Thread):
                 code = _status_code(e)
                 if code in (429, 503) and attempt < 2:
                     wait = 30 * (attempt + 1)
+                    detail = throttle_details(getattr(e, "response", None))
                     self.log(f"  album page: server asked us to slow down, "
-                             f"waiting {wait}s...", "warn")
+                             f"waiting {wait}s..." + (f" [{detail}]" if detail else ""), "warn")
                     self._slow_down()
                     self.ctl.sleep(wait)
                     continue

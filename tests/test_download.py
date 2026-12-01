@@ -48,6 +48,14 @@ t0 = time.time()
 u, moved = mod.download_candidates(s, [url("e_720p.mp4")], dest, ctl, None, log, None, lambda: slowed.append(1))
 check("waited, then succeeded", dest.read_bytes() == blob and time.time() - t0 >= 4.5)
 check("told the worker to slow down", slowed == [1])
+warned = [m for lv, m in logs if "slow down" in m]
+check("the log line carries what the server said", warned and "retry-after: 1" in warned[-1] and "HTTP 429" in warned[-1], warned)
+class R:   # a refusal with no Retry-After, from Cloudflare
+    status_code = 429
+    headers = {"Server": "cloudflare", "CF-RAY": "8a1b-AMS", "Set-Cookie": "erome_session=secret", "Content-Type": "text/html"}
+d = mod.throttle_details(R())
+check("headers that explain a refusal are kept, cookies are not", "no retry-after" in d and "server: cloudflare" in d and "cf-ray: 8a1b-AMS" in d and "secret" not in d and "Content-Type" not in d, d)
+check("nothing to say without a response", mod.throttle_details(None) == "")
 
 print("=== server ignores Range on a resume ===")
 dest = tmp/"f.mp4"; mod.part_path(dest, url("f_720p.mp4")).write_bytes(blob[:100_000])

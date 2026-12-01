@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Erome Enhancement Suite
 // @namespace    https://github.com/5dollarponyrides/eromesuite
-// @version      3.8.1
+// @version      3.8.2
 // @description  Infinite scroll, content filtering, blacklists, favorites, keyboard navigation, sorting, video player enhancements, and more.
 // @author       EES
 // @match        https://www.erome.com/*
@@ -21,7 +21,7 @@
 // ==/UserScript==
 (function () {
     'use strict';
-    const EES_VERSION = '3.8.1'; // single source of truth - header comment must match
+    const EES_VERSION = '3.8.2'; // single source of truth - header comment must match
     // =========================================================================
     // STORAGE (GM storage - persists across sessions/incognito, unlike localStorage)
     // =========================================================================
@@ -574,13 +574,29 @@
         return wait;
     }
     function noteFetchSuccess() { fetchFailures = 0; }
+    // What Erome said along with a refusal: how long to wait, any rate-limit
+    // numbers, and which server sent it. Printed with the warning so it can
+    // be copied from the console.
+    function throttleDetails(res) {
+        if (!res || !res.headers) return '';
+        const keep = [];
+        res.headers.forEach((v, k) => {
+            if (/^(retry-after|x-?ratelimit-|ratelimit|server$|cf-ray$|cf-mitigated$|date$)/i.test(k))
+                keep.push(`${k}: ${v}`);
+        });
+        if (!res.headers.get('retry-after')) keep.unshift('no retry-after');
+        return keep.join('; ');
+    }
     async function fetchAlbumFrames(albumUrl, templateThumbUrl) {
         const key = canonicalAlbumUrl(albumUrl);
         let entries = previewFramesCache.get(key);
         if (!entries) {
             if (slowedDown()) throw new Error('waiting: Erome asked to slow down');
             const res = await fetch(albumUrl, { credentials: 'same-origin' });
-            if (!res.ok) { noteFetchFailure(res); throw new Error(`HTTP ${res.status}`); }
+            if (!res.ok) {
+                noteFetchFailure(res);
+                throw new Error(`HTTP ${res.status}` + (res.status === 429 ? ` [${throttleDetails(res)}]` : ''));
+            }
             noteFetchSuccess();
             const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
             entries = [];
@@ -1534,19 +1550,20 @@
     // If filtering left the page shorter than the viewport, the scroll event
     // never fires - so proactively load until scrollable or out of pages.
     function maybeLoadMore() {
-        if (!settings.autoLoadPages || loading || noMorePages || siteLoaderDetected) return;
+        if (!settings.autoLoadPages || !scrollArmed || loading || noMorePages || siteLoaderDetected) return;
         if (document.body.scrollHeight <= window.innerHeight + 800) loadNextPage();
     }
     async function loadNextPage() {
-        if (loading || noMorePages || !settings.autoLoadPages || siteLoaderDetected) return;
+        if (!scrollArmed || loading || noMorePages || !settings.autoLoadPages || siteLoaderDetected) return;
         if (slowedDown() || retryTimer) return; // a retry is already scheduled
         loading = true; showLoader();
         const nextPage = currentPage + 1;
-        let stat = null, failed = 0;
+        let stat = null, failed = 0, details = '';
         try {
             const res = await fetch(buildPageUrl(nextPage));
             if (!res.ok) {
                 failed = noteFetchFailure(res);
+                details = throttleDetails(res);
                 throw new Error(`HTTP ${res.status}`);
             }
             noteFetchSuccess();
@@ -1603,7 +1620,8 @@
             }
         } catch (err) {
             if (!failed) failed = noteFetchFailure(null); // network error
-            console.warn(`[EES] loadNextPage: ${err.message || err}; trying again in ${failed}s`);
+            console.warn(`[EES] loadNextPage: ${err.message || err}; trying again in ${failed}s` +
+                         (details ? ` [${details}]` : ''));
         }
         loading = false;
         if (noMorePages) { showEndMarker(); return; }
@@ -1647,8 +1665,13 @@
         toast(`Site loader stopped at page ${currentPage} - continuing past it`);
         loadNextPage();
     }
+    let scrollArmed = false;        // only pages that show an album list scroll
     function setupInfiniteScroll() {
         if (!settings.autoLoadPages) return;
+        // An error page (Erome's "429 Slow Down", a 404) has no album list:
+        // loading "the next page" from it only adds requests.
+        if (!document.querySelector('#albums')) return;
+        scrollArmed = true;
         document.querySelectorAll('.pagination').forEach(el => el.style.display = 'none');
         const m = location.search.match(/[?&]page=(\d+)/);
         if (m) currentPage = parseInt(m[1], 10);
