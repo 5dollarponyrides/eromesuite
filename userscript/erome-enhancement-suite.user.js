@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Erome Enhancement Suite
 // @namespace    https://github.com/5dollarponyrides/eromesuite
-// @version      3.8.0
+// @version      3.8.1
 // @description  Infinite scroll, content filtering, blacklists, favorites, keyboard navigation, sorting, video player enhancements, and more.
 // @author       EES
 // @match        https://www.erome.com/*
@@ -21,7 +21,7 @@
 // ==/UserScript==
 (function () {
     'use strict';
-    const EES_VERSION = '3.8.0'; // single source of truth - header comment must match
+    const EES_VERSION = '3.8.1'; // single source of truth - header comment must match
     // =========================================================================
     // STORAGE (GM storage - persists across sessions/incognito, unlike localStorage)
     // =========================================================================
@@ -558,12 +558,30 @@
     // and the previewContent setting decides what enters the rotation -
     // falling back to everything harvested rather than failing when the
     // preferred type can't fill a rotation.
+    // Erome answers 429 "Slow down" when it gets too many requests. After a
+    // 429 (or any failed page fetch) nothing here fetches again until the
+    // wait is over: retrying at once only keeps the block going.
+    let slowDownUntil = 0, fetchFailures = 0;
+    function slowedDown() { return Date.now() < slowDownUntil; }
+    function noteFetchFailure(res) {
+        fetchFailures++;
+        let wait = Math.min(300, 5 * 2 ** (fetchFailures - 1)); // 5, 10, 20 ... 300 s
+        if (res && res.status === 429) {
+            const ra = parseInt(res.headers.get('retry-after') || '', 10);
+            wait = Math.max(wait, Number.isFinite(ra) ? Math.min(ra, 900) : 60);
+        }
+        slowDownUntil = Math.max(slowDownUntil, Date.now() + wait * 1000);
+        return wait;
+    }
+    function noteFetchSuccess() { fetchFailures = 0; }
     async function fetchAlbumFrames(albumUrl, templateThumbUrl) {
         const key = canonicalAlbumUrl(albumUrl);
         let entries = previewFramesCache.get(key);
         if (!entries) {
+            if (slowedDown()) throw new Error('waiting: Erome asked to slow down');
             const res = await fetch(albumUrl, { credentials: 'same-origin' });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            if (!res.ok) { noteFetchFailure(res); throw new Error(`HTTP ${res.status}`); }
+            noteFetchSuccess();
             const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
             entries = [];
             const add = (raw, type) => {
@@ -1475,6 +1493,7 @@
     let autoChain = 0;              // consecutive auto-fetches that showed nothing
     let siteLoaderDetected = false; // site's own scroll-loader seen → ours yields
     let ourClones = [];             // cards OUR loader appended - withdrawn if the site's loader appears
+    let retryTimer = null;          // the one pending retry after a failed fetch
     const fetchStats = [];          // last 10 fetches: {page, fetched, appended, filtered, dups}
     function buildPageUrl(pageNum) {
         const path = location.pathname;
@@ -1520,12 +1539,17 @@
     }
     async function loadNextPage() {
         if (loading || noMorePages || !settings.autoLoadPages || siteLoaderDetected) return;
+        if (slowedDown() || retryTimer) return; // a retry is already scheduled
         loading = true; showLoader();
         const nextPage = currentPage + 1;
-        let stat = null;
+        let stat = null, failed = 0;
         try {
             const res = await fetch(buildPageUrl(nextPage));
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            if (!res.ok) {
+                failed = noteFetchFailure(res);
+                throw new Error(`HTTP ${res.status}`);
+            }
+            noteFetchSuccess();
             const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
             const newAlbums = doc.querySelectorAll('.album');
             // Append to the LAST #albums container - the site stacks one per
@@ -1577,9 +1601,22 @@
                     if (!hasNext) noMorePages = true;
                 }
             }
-        } catch (err) { console.error('[EES] loadNextPage:', err); }
+        } catch (err) {
+            if (!failed) failed = noteFetchFailure(null); // network error
+            console.warn(`[EES] loadNextPage: ${err.message || err}; trying again in ${failed}s`);
+        }
         loading = false;
         if (noMorePages) { showEndMarker(); return; }
+        if (failed) {
+            // One delayed retry, never an immediate one: retrying straight
+            // away turned a single 429 into hundreds of requests a minute.
+            showLoader(fetchFailures && slowDownUntil
+                ? `Erome asked to slow down. Trying again in ${Math.ceil((slowDownUntil - Date.now()) / 1000)}s…`
+                : 'Loading failed. Trying again shortly…');
+            retryTimer = setTimeout(() => { retryTimer = null; loadNextPage(); },
+                                    Math.max(1000, slowDownUntil - Date.now()));
+            return;
+        }
         // If this page contributed nothing visible (everything filtered or
         // duplicate), keep fetching automatically - otherwise the user
         // scrolls through what feels like page after page of nothing.
