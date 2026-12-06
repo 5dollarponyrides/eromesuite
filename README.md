@@ -61,10 +61,10 @@ The full walkthrough, one tab at a time, is in the **[guide](docs/guide.md)**.
 ## Browser userscript
 
 The **Erome Enhancement Suite** userscript adds infinite scroll, filters,
-blacklists, favourites, keyboard navigation, better video controls and a
-history of the albums and profiles you opened to erome.com, and works with the
-app: press **D** on an album to queue it here, or
-**W** to have the app watch it for new files.
+blacklists, favourites, keyboard navigation and better video controls to
+erome.com, plus a history of the albums and profiles you open. It works with the
+app too: press **D** on an album to queue it here, or **W** to have the app
+watch it for new files.
 
 [Install the userscript](https://raw.githubusercontent.com/5dollarponyrides/eromesuite/main/userscript/erome-enhancement-suite.user.js)
 (needs [Tampermonkey](https://www.tampermonkey.net/) or
