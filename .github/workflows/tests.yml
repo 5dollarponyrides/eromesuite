@@ -30,5 +30,9 @@ jobs:
       # Python test can load
       - name: Check the userscript parses
         run: node --check userscript/erome-enhancement-suite.user.js
+      - name: Test the userscript's History panel
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/jsdom" jsdom@24
+          NODE_PATH="$RUNNER_TEMP/jsdom/node_modules" node tests/userscript_history.js userscript/erome-enhancement-suite.user.js
       - name: Run the tests
         run: python tests/run_all.py

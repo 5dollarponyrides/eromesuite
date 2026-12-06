@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Erome Enhancement Suite
 // @namespace    https://github.com/5dollarponyrides/eromesuite
-// @version      3.8.2
+// @version      3.9.0
 // @description  Infinite scroll, content filtering, blacklists, favorites, keyboard navigation, sorting, video player enhancements, and more.
 // @author       EES
 // @match        https://www.erome.com/*
@@ -21,7 +21,7 @@
 // ==/UserScript==
 (function () {
     'use strict';
-    const EES_VERSION = '3.8.2'; // single source of truth - header comment must match
+    const EES_VERSION = '3.9.0'; // single source of truth - header comment must match
     // =========================================================================
     // STORAGE (GM storage - persists across sessions/incognito, unlike localStorage)
     // =========================================================================
@@ -775,6 +775,7 @@
         if (!urls.length) { toast('No album to send'); return; }
         if (!copyText(urls.join('\n'))) { toast('Clipboard blocked, could not copy'); return; }
         albumEls.forEach(a => a.classList.add('ees-sent'));
+        historyMarkSent(urls);
         toast(urls.length === 1
             ? 'Copied for Erome Suite (queued if Watch clipboard is on)'
             : `Copied ${urls.length} albums for Erome Suite`);
@@ -789,7 +790,7 @@
     }
     function sendCurrentAlbumToSuite() {
         const url = canonicalAlbumUrl(location.href);
-        if (copyText(url)) toast('Copied for Erome Suite (queued if Watch clipboard is on)');
+        if (copyText(url)) { historyMarkSent([url]); toast('Copied for Erome Suite (queued if Watch clipboard is on)'); }
         else toast('Clipboard blocked, could not copy');
     }
     // Hands this browser session to Erome Suite so it can fetch your liked
@@ -995,6 +996,7 @@
                         <tr><td>D</td><td>Send album to Erome Suite (selected, or under the mouse)</td></tr>
                         <tr><td>Shift+D</td><td>Send every visible album to Erome Suite</td></tr>
                         <tr><td>W</td><td>Erome Suite watches the album for new files (selected, or under the mouse)</td></tr>
+                        <tr><td>H</td><td>History: albums and profiles you opened</td></tr>
                     </table>
                     <span class="ees-label" style="margin-top:10px">Album pages (video)</span>
                     <table class="ees-kbd-table">
@@ -1004,6 +1006,7 @@
                         <tr><td>T</td><td>Temporarily toggle filters (this album only)</td></tr>
                         <tr><td>D</td><td>Send this album to Erome Suite</td></tr>
                         <tr><td>W</td><td>Erome Suite watches this album for new files</td></tr>
+                        <tr><td>H</td><td>History</td></tr>
                     </table>
                 </div>
                 <!-- SECTION: Data -->
@@ -1082,11 +1085,12 @@
         });
         // Reset
         document.getElementById('ees-reset-btn').addEventListener('click', () => {
-            if (!confirm('Reset ALL settings, viewed, favorites, and blocked data?')) return;
+            if (!confirm('Reset ALL settings, viewed, favorites, blocked and history data?')) return;
             settings = { ...DEFAULTS }; saveSettings();
             viewedAlbums = new Map(); saveViewed();
             blockedUsers = []; saveBlockedUsers();
             favoriteUsers = []; saveFavoriteUsers();
+            histEntries = []; saveHistory();
             sessionStorage.removeItem(SCROLL_KEY);
             toast('Everything reset - reloading…');
             setTimeout(() => location.reload(), 500);
@@ -1105,7 +1109,7 @@
         document.getElementById('ees-clear-viewed-btn').addEventListener('click', () => {
             if (!confirm(`Clear ${viewedAlbums.size} viewed albums?`)) return;
             viewedAlbums = new Map(); saveViewed();
-            toast('Viewed history cleared');
+            toast('Viewed histEntries cleared');
         });
         // Clear blocked
         document.getElementById('ees-clear-blocked-btn').addEventListener('click', () => {
@@ -1121,6 +1125,7 @@
                 viewedAlbums: Object.fromEntries(viewedAlbums),
                 blockedUsers,
                 favoriteUsers,
+                history: histEntries,
                 exportDate: new Date().toISOString(),
                 version: EES_VERSION,
             };
@@ -1154,6 +1159,7 @@
                     }
                     if (Array.isArray(data.blockedUsers)) { blockedUsers = data.blockedUsers; saveBlockedUsers(); }
                     if (Array.isArray(data.favoriteUsers)) { favoriteUsers = data.favoriteUsers; saveFavoriteUsers(); }
+                    if (Array.isArray(data.histEntries)) { histEntries = data.histEntries.filter(h => h && h.url && h.kind); saveHistory(); }
                     toast('Imported - reloading…');
                     setTimeout(() => location.reload(), 500);
                 } catch { toast('Invalid file'); }
@@ -1161,6 +1167,258 @@
             reader.readAsText(file);
         });
         return overlay;
+    }
+    // =========================================================================
+    // HISTORY: the albums and profiles you opened, newest first. Kept only in
+    // this browser (GM storage), capped at HISTORY_MAX entries. Opened with
+    // the clock button above the gear, or H.
+    // =========================================================================
+    const HISTORY_KEY = 'ees_history';
+    const HISTORY_MAX = 300;
+    // Paths on www.erome.com that are site pages, not profiles.
+    const NOT_PROFILES = new Set(['a', 'explore', 'search', 'user', 'login', 'register', 'videos',
+        'faq', 'terms', 'privacy', 'dmca', 'contact', 'upload', 'settings', 'notifications', 'messages']);
+    let histEntries = loadHistory(); // not `history`: that name is the browser's own
+    function loadHistory() {
+        const raw = gmLoad(HISTORY_KEY, []);
+        return Array.isArray(raw) ? raw.filter(h => h && h.url && h.kind) : [];
+    }
+    function saveHistory() { gmSave(HISTORY_KEY, histEntries.slice(0, HISTORY_MAX)); }
+    function profileNameOfPage() {
+        if (getPageType() === 'album') return null;
+        const m = location.pathname.match(/^\/([^/?#]+)\/?$/);
+        if (!m || NOT_PROFILES.has(m[1].toLowerCase())) return null;
+        // A profile page shows albums; an unknown site page does not.
+        return document.querySelector('#albums, .album') ? decodeURIComponent(m[1]) : null;
+    }
+    function textOf(el) {
+        if (!el) return '';
+        const c = el.cloneNode(true);
+        c.querySelectorAll('.ees-mark-viewed-btn').forEach(x => x.remove());
+        return c.textContent.replace(/\s+/g, ' ').trim();
+    }
+    // Called once per page load, before anything decorates the page.
+    function recordHistory() {
+        let entry = null;
+        if (getPageType() === 'album') {
+            const url = canonicalAlbumUrl(location.href);
+            const groups = Array.from(document.querySelectorAll('.media-group'));
+            const videos = groups.filter(g => g.querySelector('video')).length;
+            const up = document.querySelector('a#user_name');
+            const og = document.querySelector('meta[property="og:image"]');
+            entry = {
+                kind: 'album', url,
+                title: textOf(document.querySelector('h1.album-title-page') || document.querySelector('h1')) || url.split('/').pop(),
+                user: up ? up.textContent.trim() : '',
+                videos, photos: groups.length - videos,
+                cover: og ? og.content : '',
+            };
+        } else {
+            const name = profileNameOfPage();
+            if (!name) return;
+            entry = { kind: 'profile', url: `https://www.erome.com/${encodeURIComponent(name)}`, title: name };
+        }
+        const i = histEntries.findIndex(h => h.url === entry.url);
+        const old = i >= 0 ? histEntries.splice(i, 1)[0] : null;
+        histEntries.unshift({ ...(old || {}), ...entry, last: Date.now(), opens: ((old && old.opens) || 0) + 1 });
+        saveHistory();
+    }
+    function historyMarkSent(urls) {
+        const set = new Set(urls);
+        let changed = false;
+        histEntries.forEach(h => { if (set.has(h.url) && !h.sent) { h.sent = true; changed = true; } });
+        if (changed) saveHistory();
+    }
+    GM_addStyle(`
+        #ees-hist-fab {
+            position: fixed; bottom: 80px; right: 74px; z-index: 999997;
+            width: 40px; height: 40px; border-radius: 50%;
+            background: #6c5ce7; color: #fff; border: none; cursor: pointer;
+            box-shadow: 0 4px 16px rgba(108,92,231,.4);
+            display: flex; align-items: center; justify-content: center;
+            transition: transform .15s; -webkit-user-select: none; user-select: none;
+        }
+        #ees-hist-fab:hover { transform: scale(1.1); }
+        #ees-hist-fab svg { width: 20px; height: 20px; }
+        #ees-hist {
+            position: fixed; right: 20px; bottom: 132px; z-index: 999998;
+            width: 440px; max-width: calc(100vw - 24px); max-height: min(70vh, 640px);
+            display: none; flex-direction: column;
+            background: #1a1a2e; color: #e0e0e0; border: 1px solid #333; border-radius: 12px;
+            box-shadow: 0 20px 60px rgba(0,0,0,.6);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 13px;
+        }
+        #ees-hist.ees-open { display: flex; }
+        #ees-hist * { box-sizing: border-box; }
+        .ees-hist-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; }
+        .ees-hist-head b { flex: 1; font-size: 15px; }
+        .ees-hist-head span { color: #777; font-size: 12px; }
+        .ees-hist-bar { display: flex; gap: 6px; padding: 0 14px 10px; align-items: center; }
+        .ees-hist-seg button {
+            background: none; border: none; color: #aaa; padding: 5px 10px; border-radius: 6px;
+            cursor: pointer; font-size: 13px;
+        }
+        .ees-hist-seg button.ees-on { background: #2a2a3e; color: #fff; }
+        .ees-hist-bar input {
+            flex: 1; min-width: 0; height: 30px; padding: 0 10px; font-size: 13px;
+            background: #222; border: 1px solid #444; border-radius: 6px; color: #fff;
+        }
+        .ees-hist-list { overflow-y: auto; flex: 1; }
+        .ees-hist-grp { color: #777; font-size: 12px; padding: 10px 14px 4px; }
+        .ees-hist-row {
+            display: flex; align-items: center; gap: 10px; padding: 7px 14px;
+            border-top: 1px solid #24243a; color: inherit; text-decoration: none;
+        }
+        .ees-hist-row:hover { background: #22223a; }
+        .ees-hist-pic {
+            width: 56px; height: 40px; border-radius: 6px; flex: none; object-fit: cover;
+            background: #2a2a3e; display: flex; align-items: center; justify-content: center; color: #888;
+        }
+        .ees-hist-av {
+            width: 40px; height: 40px; margin: 0 8px; border-radius: 50%; flex: none;
+            background: #6c5ce740; color: #a29bfe; font-weight: 600; font-size: 15px;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .ees-hist-txt { flex: 1; min-width: 0; }
+        .ees-hist-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #eee; font-size: 14px; }
+        .ees-hist-s { color: #999; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .ees-hist-s .ees-hist-sent { color: #2ecc71; }
+        .ees-hist-when { color: #777; font-size: 12px; white-space: nowrap; }
+        .ees-hist-ic {
+            background: none; border: none; color: #999; cursor: pointer; padding: 4px 6px;
+            border-radius: 6px; font-size: 15px; line-height: 1;
+        }
+        .ees-hist-ic:hover { background: #333; color: #fff; }
+        .ees-hist-foot {
+            display: flex; gap: 8px; align-items: center; padding: 10px 14px;
+            border-top: 1px solid #2a2a3e; color: #888; font-size: 12px;
+        }
+        .ees-hist-foot span { flex: 1; }
+        .ees-hist-empty { padding: 24px 14px; color: #888; text-align: center; }
+    `);
+    const CLOCK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v4l2 2"/><path d="M3.05 11a9 9 0 1 1 .5 4m-.5 5v-5h5"/></svg>';
+    let histPanel = null, histFilter = 'all';
+    function escHtml(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+            ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+    function dayLabel(ts) {
+        const d = new Date(ts), today = new Date();
+        const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+        if (ts >= start) return 'Today';
+        if (ts >= start - 86400000) return 'Yesterday';
+        if (ts >= start - 6 * 86400000) return d.toLocaleDateString(undefined, { weekday: 'long' });
+        return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+    }
+    function whenLabel(ts) {
+        const mins = Math.floor((Date.now() - ts) / 60000);
+        if (mins < 1) return 'just now';
+        if (mins < 60) return `${mins} min ago`;
+        if (mins < 360) return `${Math.floor(mins / 60)} h ago`;
+        return new Date(ts).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    }
+    function countsLabel(h) {
+        const p = [];
+        if (h.videos) p.push(`${h.videos} video${h.videos === 1 ? '' : 's'}`);
+        if (h.photos) p.push(`${h.photos} photo${h.photos === 1 ? '' : 's'}`);
+        return p.join(' · ');
+    }
+    function renderHistory() {
+        if (!histPanel) return;
+        const q = histPanel.querySelector('input').value.trim().toLowerCase();
+        const rows = histEntries.filter(h => (histFilter === 'all' || h.kind === histFilter) &&
+            (!q || `${h.title} ${h.user || ''}`.toLowerCase().includes(q)));
+        let html = '', lastDay = '';
+        rows.forEach(h => {
+            const day = dayLabel(h.last);
+            if (day !== lastDay) { html += `<div class="ees-hist-grp">${escHtml(day)}</div>`; lastDay = day; }
+            const pic = h.kind === 'album'
+                ? (h.cover ? `<img class="ees-hist-pic" loading="lazy" referrerpolicy="no-referrer" src="${escHtml(h.cover)}" alt="">`
+                           : '<div class="ees-hist-pic">▣</div>')
+                : `<div class="ees-hist-av">${escHtml((h.title[0] || '?').toUpperCase())}</div>`;
+            const bits = h.kind === 'album'
+                ? [h.user, countsLabel(h)].filter(Boolean).map(escHtml)
+                : ['Profile'];
+            if (h.opens > 1) bits.push(`opened ${h.opens} times`);
+            if (h.sent) bits.push('<span class="ees-hist-sent">sent to Erome Suite</span>');
+            const send = h.kind === 'album'
+                ? `<button class="ees-hist-ic" data-act="send" title="Send to Erome Suite (D)">⬇</button>` : '';
+            html += `<a class="ees-hist-row" href="${escHtml(h.url)}" data-url="${escHtml(h.url)}">${pic}
+                <div class="ees-hist-txt"><div class="ees-hist-t">${escHtml(h.title)}</div>
+                <div class="ees-hist-s">${bits.join(' · ')}</div></div>
+                <span class="ees-hist-when">${escHtml(whenLabel(h.last))}</span>${send}
+                <button class="ees-hist-ic" data-act="remove" title="Remove from history">✕</button></a>`;
+        });
+        if (!rows.length) html = `<div class="ees-hist-empty">${histEntries.length
+            ? 'Nothing matches.' : 'Albums and profiles you open show up here.'}</div>`;
+        histPanel.querySelector('.ees-hist-list').innerHTML = html;
+        histPanel.querySelector('.ees-hist-count').textContent =
+            `${histEntries.length} of ${HISTORY_MAX} kept · only in this browser`;
+    }
+    function buildHistoryPanel() {
+        const p = document.createElement('div');
+        p.id = 'ees-hist';
+        p.innerHTML = `
+            <div class="ees-hist-head"><b>History</b><span>H to open or close</span>
+                <button class="ees-hist-ic" data-act="close" title="Close (Esc)">✕</button></div>
+            <div class="ees-hist-bar">
+                <div class="ees-hist-seg"><button data-f="all" class="ees-on">All</button><button data-f="album">Albums</button><button data-f="profile">Profiles</button></div>
+                <input type="search" placeholder="Search titles and uploaders">
+            </div>
+            <div class="ees-hist-list"></div>
+            <div class="ees-hist-foot"><span class="ees-hist-count"></span>
+                <button class="ees-btn-small ees-btn-danger" data-act="clear">Clear history</button></div>`;
+        document.body.appendChild(p);
+        p.querySelector('input').addEventListener('input', renderHistory);
+        p.querySelectorAll('.ees-hist-seg button').forEach(b => b.addEventListener('click', () => {
+            p.querySelectorAll('.ees-hist-seg button').forEach(x => x.classList.remove('ees-on'));
+            b.classList.add('ees-on'); histFilter = b.dataset.f; renderHistory();
+        }));
+        p.addEventListener('click', e => {
+            const btn = e.target.closest('[data-act]');
+            if (!btn) return;
+            const act = btn.dataset.act;
+            const url = btn.closest('[data-url]')?.dataset.url;
+            e.preventDefault(); e.stopPropagation();
+            if (act === 'close') toggleHistory(false);
+            else if (act === 'clear') {
+                if (!histEntries.length || !confirm(`Clear all ${histEntries.length} history entries?`)) return;
+                histEntries = []; saveHistory(); renderHistory(); toast('History cleared');
+            } else if (act === 'remove' && url) {
+                histEntries = histEntries.filter(h => h.url !== url); saveHistory(); renderHistory();
+            } else if (act === 'send' && url) {
+                if (!copyText(url)) { toast('Clipboard blocked, could not copy'); return; }
+                historyMarkSent([url]); renderHistory();
+                toast('Copied for Erome Suite (queued if Watch clipboard is on)');
+            }
+        });
+        return p;
+    }
+    function toggleHistory(open) {
+        if (!histPanel) histPanel = buildHistoryPanel();
+        const show = open === undefined ? !histPanel.classList.contains('ees-open') : open;
+        if (show) {
+            histEntries = loadHistory(); // pick up pages opened in other tabs
+            renderHistory();
+        }
+        histPanel.classList.toggle('ees-open', show);
+        if (show && !IS_TOUCH) histPanel.querySelector('input').focus();
+    }
+    function addHistoryButton() {
+        const b = document.createElement('button');
+        b.id = 'ees-hist-fab'; b.title = 'History (H)'; b.innerHTML = CLOCK_SVG;
+        b.addEventListener('click', e => { e.stopPropagation(); toggleHistory(); });
+        document.body.appendChild(b);
+        document.addEventListener('click', e => {
+            if (histPanel && histPanel.classList.contains('ees-open') && !histPanel.contains(e.target)) toggleHistory(false);
+        });
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape' && histPanel && histPanel.classList.contains('ees-open')) { toggleHistory(false); return; }
+            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return;
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            if (document.getElementById('ees-overlay')?.classList.contains('ees-open')) return;
+            if (e.key === 'h' || e.key === 'H') { e.preventDefault(); toggleHistory(); }
+        });
     }
     // =========================================================================
     // DEBUG: diagnostic report - loader state, duplicate counts, container
@@ -2132,7 +2390,7 @@
                     ? window.InfiniteScroll.data(el)
                     : null;
                 const inst2 = inst || (window.jQuery ? window.jQuery(el).data('infiniteScroll') : null);
-                if (inst2 && inst2.options) { inst2.options.history = false; return true; }
+                if (inst2 && inst2.options) { inst2.options.histEntries = false; return true; }
             } catch {}
             return false;
         };
@@ -2164,6 +2422,8 @@
         document.body.classList.toggle('ees-force-preview', (settings.previewButtons || 'auto') === 'always');
         neutralizeSiteAnnoyances();
         addFAB();
+        addHistoryButton();
+        try { recordHistory(); } catch (err) { console.warn('[EES] history:', err); }
         fixLazyImages();
         if (getPageType() === 'album') {
             handleAlbumPage();

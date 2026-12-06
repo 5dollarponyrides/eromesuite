@@ -52,6 +52,14 @@ own.
 - **Video controls**: seek and speed keys (below), and the speed you pick is
   remembered.
 
+**Everywhere**:
+
+- **History**: the clock button above ⚙ (or H) lists the albums and profiles
+  you opened, newest first, grouped by day. Filter to albums or profiles,
+  search titles and uploaders, send an album to Erome Suite with ⬇, or remove
+  an entry with ✕. Opening a page again moves it to the top. It keeps the last
+  300, and albums you sent to the app say so.
+
 **On touch screens**: the ✕ and ☆ buttons are always visible, and a ▶ button
 plays a preview of the album's thumbnails. **Tap-preview shows** picks videos,
 images or both; **Preview buttons** can be set to always show if they vanish on
@@ -72,6 +80,7 @@ On listing pages:
 | D | Send the album to Erome Suite (the selected one, or the one under the mouse) |
 | Shift+D | Send every visible album to Erome Suite |
 | W | Have Erome Suite watch the album for new files (selected, or under the mouse) |
+| H | Open or close History |
 
 On album pages:
 
@@ -83,6 +92,7 @@ On album pages:
 | T | Show everything on this album for now, ignoring the filters |
 | D | Send this album to Erome Suite |
 | W | Have Erome Suite watch this album for new files |
+| H | Open or close History |
 
 The same list is in the ⚙ panel.
 
@@ -109,13 +119,14 @@ sent.
 ## Your data
 
 Everything the script remembers (settings, favourites, blocked users, viewed
-albums) stays in your browser, in the userscript manager's storage. Nothing is
+albums, history) stays in your browser, in the userscript manager's storage. Nothing is
 sent anywhere.
 
 The ⚙ panel's **Data Management** section has **Export settings** and
 **Import settings** (a backup file, also how you move to another browser),
 **Clear viewed** (older than 90 days, or all), **Clear blocked** and **Reset
-all**.
+all**. The backup includes your history; **Clear history** is at the bottom of
+the History panel.
 
 Something not working? Long-press the ⚙ button (or use the manager's menu >
 **Copy debug report**) and paste the report into a problem report on GitHub.
