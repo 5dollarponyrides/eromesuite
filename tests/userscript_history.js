@@ -1,4 +1,4 @@
-// Userscript History (3.9.0): runs the whole script in jsdom on made-up Erome pages.
+// Userscript History (3.9.0) and album media filter (3.9.1): runs the whole script in jsdom on made-up Erome pages.
 // CI: npm install jsdom, then node tests/userscript_history.js userscript/erome-enhancement-suite.user.js
 const { JSDOM } = require('jsdom');
 const fs = require('fs');
@@ -79,6 +79,15 @@ const run = async () => {
   w = await album('CCCC0003', 'Third');
   h = JSON.parse(store.ees_history);
   check('keeps at most 300, dropping the oldest', h.length === 300 && h[0].url.endsWith('CCCC0003') && h[299].url.endsWith('X298'), [h.length, h[299].url]);
+  // 3.9.1: Erome puts the album title in every image's alt text; a title with
+  // "video" in it must not make pictures count as videos for the Videos filter.
+  w = await page('https://www.erome.com/a/DDDD0004',
+    `<h1 class="album-title-page">Quien para videollamada??</h1>
+     <div class="media-group" id="1"><div class="video"><video><source src="https://v7.erome.com/1/DDDD0004/v_720p.mp4" res="720"></video></div></div>
+     <div class="media-group" id="2"><div class="img"><img class="img-front" alt="Quien para videollamada?? #a1" src="https://s7.erome.com/1/DDDD0004/a.jpg"></div></div>`);
+  await new Promise(r => setTimeout(r, 1400)); // first filter pass runs after 1.2 s
+  const g = w.document.querySelectorAll('.media-group');
+  check('a picture in an album titled "videollamada" is hidden by the Videos filter', g[1].classList.contains('ees-hidden') && !g[0].classList.contains('ees-hidden'), [g[0].className, g[1].className]);
   console.log(fails ? `${fails} FAILED` : 'all passed'); process.exit(fails ? 1 : 0);
 };
 run().catch(e => { console.log('ERROR', e); process.exit(1); });

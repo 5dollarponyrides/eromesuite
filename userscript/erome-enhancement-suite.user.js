@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Erome Enhancement Suite
 // @namespace    https://github.com/5dollarponyrides/eromesuite
-// @version      3.9.0
+// @version      3.9.1
 // @description  Infinite scroll, content filtering, blacklists, favorites, keyboard navigation, sorting, video player enhancements, and more.
 // @author       EES
 // @match        https://www.erome.com/*
@@ -21,7 +21,7 @@
 // ==/UserScript==
 (function () {
     'use strict';
-    const EES_VERSION = '3.9.0'; // single source of truth - header comment must match
+    const EES_VERSION = '3.9.1'; // single source of truth - header comment must match
     // =========================================================================
     // STORAGE (GM storage - persists across sessions/incognito, unlike localStorage)
     // =========================================================================
@@ -2160,7 +2160,9 @@
         }
         stats.groups = groups.length;
         groups.forEach(group => {
-            const hasVideo = !!(group.querySelector('video, .video-js') || group.matches?.('video') || group.innerHTML.includes('video'));
+            // Elements only: Erome puts the album title in every image's alt text,
+            // so a title like "videollamada" made a text search call pictures videos.
+            const hasVideo = !!(group.querySelector('video, .video-js, .video, .video-lg') || group.matches?.('video'));
             if (hasVideo) stats.videos++;
             let shouldHide = false;
             if (!stats.fallbackMode && settings.contentFilter === 'videos' && !hasVideo) {
