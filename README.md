@@ -44,8 +44,9 @@ Rather not run a downloaded program? Every release also has **Source code
 - **[Download](docs/guide.md#download)** albums, whole profiles or your liked
   list. Broken downloads resume, and the app slows down by itself when Erome
   asks it to.
-- **[Library](docs/guide.md#library)**: everything you have, as a list or as
-  covers, with search, missing-file repair and re-checks for new files.
+- **[Library](docs/guide.md#library)**: everything you have, as a list, as
+  covers or by uploader, with search, missing-file repair and re-checks for
+  new files. Rest the mouse on a cover to flip through the album.
 - **[Watchlist](docs/guide.md#watchlist)**: profiles to keep up with, and
   **watched albums** whose uploader may add more files later. Checked every few
   hours while the app is open, or once a day by a schedule.
@@ -62,7 +63,9 @@ The full walkthrough, one tab at a time, is in the **[guide](docs/guide.md)**.
 
 The **Erome Enhancement Suite** userscript adds infinite scroll, filters,
 blacklists, favorites, keyboard navigation and better video controls to
-erome.com, plus a history of the albums and profiles you open. It works with the
+erome.com, plus a history of the albums, profiles and searches you open. It
+marks albums from people you follow on Erome, and reminds you to back up its
+data. It works with the
 app too: press **D** on an album to queue it here, or **W** to have the app
 watch it for new files.
 
