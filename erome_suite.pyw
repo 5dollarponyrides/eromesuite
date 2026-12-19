@@ -2335,10 +2335,10 @@ def make_thumbnail(album, session=None, timeout=20):
         return None
 
 
-def trim_thumb_cache(keep=THUMB_MAX_FILES):
+def trim_thumb_cache(keep=THUMB_MAX_FILES, folder=None):
     """Delete the least recently made thumbnails once there are too many."""
     try:
-        files = sorted(thumb_dir().glob("*.jpg"), key=lambda p: p.stat().st_mtime)
+        files = sorted((folder or thumb_dir()).glob("*.jpg"), key=lambda p: p.stat().st_mtime)
     except OSError:
         return 0
     extra = files[:max(0, len(files) - keep)]
@@ -2348,6 +2348,111 @@ def trim_thumb_cache(keep=THUMB_MAX_FILES):
         except OSError:
             pass
     return len(extra)
+
+
+PREVIEW_DIR = "previews"      # inside thumbnails: pictures for the Covers hover preview
+PREVIEW_FRAMES = 10           # pictures shown for one album, at most
+PREVIEW_PER_VIDEO = 4         # frames taken from one video, at most
+PREVIEW_MAX_FILES = 8000      # trimmed back below this when the app closes
+PREVIEW_WAIT_MS = 500         # the mouse rests on a cover this long before it starts
+PREVIEW_STEP_MS = 900         # each picture stays this long
+_video_len = {}
+
+
+def _ffmpeg_run(cmd, timeout):
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return subprocess.run(cmd, timeout=timeout, stdin=subprocess.DEVNULL,
+                          capture_output=True, creationflags=flags)
+
+
+def video_seconds(path, timeout=15):
+    """How long a video is, from what ffmpeg prints about the file. 0 when
+    it cannot tell."""
+    key = str(path)
+    if key not in _video_len:
+        length = 0.0
+        try:
+            r = _ffmpeg_run([ffmpeg_path(), "-hide_banner", "-i", key], timeout)
+            m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)",
+                          r.stderr.decode("utf-8", "replace"))
+            if m:
+                length = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+        except Exception:
+            pass
+        _video_len[key] = length
+    return _video_len[key]
+
+
+def preview_plan(album, limit=PREVIEW_FRAMES):
+    """What the hover preview of an album shows: a list of (path, share),
+    in the album's own order. share is None for a picture, and for a video
+    how far into it the frame is taken (0 to 1). Videos only count when
+    ffmpeg is installed. With more files than fit, they are spread evenly."""
+    folder = Path(album["folder"])
+    with_video = bool(ffmpeg_path())
+    files = []
+    for name in album.get("names") or []:
+        ext = Path(name).suffix.lower()
+        if ext in IMAGE_EXT or (with_video and ext in VIDEO_EXT):
+            path = folder / name
+            if path.is_file():
+                files.append((path, ext in VIDEO_EXT))
+    if not files:
+        return []
+    if len(files) > limit:
+        step = (len(files) - 1) / (limit - 1)
+        files = [files[round(i * step)] for i in range(limit)]
+    per = max(1, min(PREVIEW_PER_VIDEO, limit // len(files)))
+    plan = []
+    for path, is_video in files:
+        if is_video:
+            plan.extend((path, (k + 1) / (per + 1)) for k in range(per))
+        else:
+            plan.append((path, None))
+    return plan[:limit]
+
+
+def preview_frame(album, path, share, timeout=20):
+    """Path of the cached JPEG for one preview picture, made if it is not
+    there yet. None when it cannot be made. Runs on a background thread."""
+    try:
+        st = Path(path).stat()
+    except OSError:
+        return None
+    stamp = f"{path}|{st.st_size}|{st.st_mtime_ns}|{share}"
+    digest = hashlib.sha1(stamp.encode("utf-8", "replace")).hexdigest()[:16]
+    safe_id = re.sub(r"[^A-Za-z0-9]", "", album["id"])[:20]
+    out = thumb_dir() / PREVIEW_DIR / f"{safe_id}_{digest}.jpg"
+    if out.is_file():
+        return out
+    tmp = out.with_suffix(".part")
+    try:
+        from PIL import Image, ImageOps
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if share is None:
+            img = Image.open(path)
+            img.seek(0)            # first frame of a GIF
+        else:
+            length = video_seconds(path)
+            at = length * share if length else 20 * share
+            frame = out.with_suffix(".frame.jpg")
+            _ffmpeg_run([ffmpeg_path(), "-v", "error", "-y", "-ss", f"{at:.2f}", "-i", str(path),
+                         "-frames:v", "1", "-vf", "scale=440:-2", str(frame)], timeout)
+            if not frame.is_file():
+                return None
+            img = Image.open(frame)
+            img.load()
+            frame.unlink()
+        img = ImageOps.fit(img.convert("RGB"), THUMB_SIZE, Image.LANCZOS)
+        img.save(tmp, "JPEG", quality=82)
+        os.replace(tmp, out)
+        return out
+    except Exception:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return None
 
 
 def album_status(a):
@@ -4965,6 +5070,15 @@ class LibraryGrid(ttk.Frame):
         self.pool = None
         self.epoch = 0
         self.anchor = None
+        self.preview = None         # the album cycling under the mouse: {"aid", "frames", "n"}
+        self.preview_photos = {}
+        self.preview_pool = None
+        self.preview_token = 0      # changes whenever a preview starts or stops
+        self._hover_aid = None
+        self._hover_job = None
+        self._tick_job = None
+        self.canvas.bind("<Motion>", self._motion)
+        self.canvas.bind("<Leave>", lambda e: self._hover(None))
         self.canvas.bind("<Configure>", lambda e: self.redraw(relayout=True))
         self.canvas.bind("<Button-1>", self._click)
         self.canvas.bind("<Control-Button-1>", lambda e: self._click(e, toggle=True))
@@ -4978,6 +5092,7 @@ class LibraryGrid(ttk.Frame):
         self.albums = albums
         self.epoch += 1
         self.pending.clear()
+        self.stop_preview(redraw=False)
         self.redraw(relayout=True)
 
     def selected(self):
@@ -5009,10 +5124,12 @@ class LibraryGrid(ttk.Frame):
 
     def _yview(self, *args):
         self.canvas.yview(*args)
+        self.stop_preview(redraw=False)   # another cover is under the mouse now
         self.redraw()
 
     def scroll(self, units):
         self.canvas.yview_scroll(units, "units")
+        self.stop_preview(redraw=False)
         self.redraw()
 
     # ---- drawing
@@ -5060,6 +5177,9 @@ class LibraryGrid(ttk.Frame):
             c.create_rectangle(x - 5, y - 5, x + self.TW + 5, y + self.TH + self.TEXT_H + 1,
                                fill=pal.get("selectbg", "#375a7f"), outline="", tags="tile")
         photo = self._photo_for(a)
+        shown = self._preview_photo(a)
+        if shown is not None:
+            photo = shown
         if photo is not None:
             c.create_image(x, y, image=photo, anchor="nw", tags="tile")
         else:
@@ -5100,6 +5220,14 @@ class LibraryGrid(ttk.Frame):
                                fill=pal.get("info", "#3498db"), outline="", tags="tile")
             c.create_text(right - w + 6, y + 16, text="watched", anchor="w",
                           font=small, fill="#ffffff", tags="tile")
+        if shown is not None:         # bottom edge: one mark per picture, like on Erome
+            total = len(self.preview["frames"])
+            seg = (self.TW - 12) / total
+            for k in range(total):
+                left = x + 6 + k * seg
+                c.create_rectangle(left, y + self.TH - 9, left + seg - 2, y + self.TH - 5,
+                                   fill="#ffffff" if k == self.preview["n"] else "#6b6b6b",
+                                   outline="#000000", tags=("tile", "pvbar"))
         fg = "#ffffff" if chosen else pal.get("fg", "#eee")
         c.create_text(x, y + self.TH + 6, anchor="nw", tags="tile", font=font, fill=fg,
                       text=self._fit(a["title"], font, self.TW))
@@ -5155,8 +5283,102 @@ class LibraryGrid(ttk.Frame):
         self.photos.clear()
 
     def close(self):
-        if self.pool is not None:
-            self.pool.shutdown(wait=False, cancel_futures=True)
+        self.stop_preview(redraw=False)
+        for pool in (self.pool, self.preview_pool):
+            if pool is not None:
+                pool.shutdown(wait=False, cancel_futures=True)
+
+    # ---- hover preview: rest the mouse on a cover and it cycles through the album
+    def _motion(self, event):
+        i = self._index_at(event.x, event.y)
+        self._hover(self.albums[i] if i is not None else None)
+
+    def _hover(self, album):
+        aid = album["id"] if album else None
+        if aid == self._hover_aid:
+            return
+        self.stop_preview()
+        self._hover_aid = aid
+        if album is not None and self.app.cover_preview:
+            self._hover_job = self.after(PREVIEW_WAIT_MS, lambda: self.start_preview(album))
+
+    def stop_preview(self, redraw=True):
+        for name in ("_hover_job", "_tick_job"):
+            job = getattr(self, name)
+            if job:
+                try:
+                    self.after_cancel(job)
+                except tk.TclError:
+                    pass
+                setattr(self, name, None)
+        self._hover_aid = None
+        was_on = self.preview is not None
+        self.preview = None
+        self.preview_token += 1          # a job still making pictures stops at the next one
+        self.preview_photos.clear()
+        if was_on and redraw:
+            self.redraw()
+
+    def start_preview(self, album):
+        self._hover_job = None
+        self.preview_token += 1
+        token = self.preview_token
+        self.preview = {"aid": album["id"], "frames": [], "n": 0}
+        if self.preview_pool is None:
+            self.preview_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="preview")
+        q = self.app.q
+
+        def job():
+            plan = preview_plan(album)
+            if len(plan) < 2:
+                return                   # one picture: nothing to cycle through
+            if cover_source(album) == ("image", plan[0][0]):
+                plan = plan[1:] + plan[:1]     # the cover is already showing: start after it
+            for path, share in plan:
+                if token != self.preview_token:
+                    return               # the mouse moved on
+                made = preview_frame(album, path, share)
+                if made is not None:
+                    q.put(("call", self._preview_made, (token, made)))
+        self.preview_pool.submit(job)
+
+    def _preview_made(self, token, path):
+        p = self.preview
+        if p is None or token != self.preview_token:
+            return
+        p["frames"].append(path)
+        if len(p["frames"]) == 1:        # show the first at once, then keep stepping
+            self.redraw()
+            self._tick_job = self.after(PREVIEW_STEP_MS, self._tick)
+
+    def _tick(self):
+        self._tick_job = None
+        p = self.preview
+        if p is None:
+            return
+        if not self.winfo_ismapped():
+            self.stop_preview(redraw=False)
+            return
+        if len(p["frames"]) > 1:
+            p["n"] = (p["n"] + 1) % len(p["frames"])
+            self.redraw()
+        self._tick_job = self.after(PREVIEW_STEP_MS, self._tick)
+
+    def _preview_photo(self, album):
+        p = self.preview
+        if p is None or p["aid"] != album["id"] or not p["frames"]:
+            return None
+        path = p["frames"][p["n"] % len(p["frames"])]
+        photo = self.preview_photos.get(path)
+        if photo is None:
+            try:
+                from PIL import Image, ImageTk
+                with Image.open(path) as img:
+                    photo = ImageTk.PhotoImage(img.copy(), master=self.canvas)
+            except Exception:
+                return None
+            self.preview_photos[path] = photo
+        return photo
 
     # ---- mouse
     def _click(self, event, toggle=False, extend=False):
@@ -5256,6 +5478,7 @@ class App:
         self.lib_sort = (saved[0], saved[1]) if ok else ("date", True)
         self.lib_loading = False
         self.lib_uploader = None        # Library shows only this uploader's albums
+        self.cover_preview = bool(self.cfg.get("cover_preview", True))   # Covers: cycle on hover
         self.lib_up_rows = []           # the Uploaders view, as shown
         self.lib_up_sort = ("albums", True)
         self.plans = []
@@ -6571,6 +6794,7 @@ class App:
             "theme": self.theme_var.get(),
             "check_updates": bool(self.updates_var.get()),
             "library_view": self.lib_mode_var.get(),
+            "cover_preview": bool(self.cover_preview),
             "settings_page": self.settings_page_var.get(),
             "library_sort": [self.lib_sort[0], bool(self.lib_sort[1])],
             "watchlist": self.watch,
@@ -7646,7 +7870,20 @@ class App:
             ("Check if still on Erome", self.lib_check_gone),
             None,
             ("Export CSV...", self.lib_export),
+            None,
+            ("Turn off preview on hover" if self.cover_preview
+             else "Turn on preview on hover", self.lib_toggle_preview),
         ]
+
+    def lib_toggle_preview(self):
+        """Covers view: whether resting the mouse on a cover cycles through
+        the album's pictures and video frames."""
+        self.cover_preview = not self.cover_preview
+        self.cfg["cover_preview"] = self.cover_preview
+        self._schedule_save()
+        if not self.cover_preview:
+            self.lib_grid.stop_preview()
+        self.log("Covers: preview on hover is " + ("on." if self.cover_preview else "off."))
 
     def _lib_more(self):
         b = self.lib_more_btn
@@ -9722,6 +9959,8 @@ class App:
         self.tray.stop()
         self.lib_grid.close()
         threading.Thread(target=trim_thumb_cache, daemon=True).start()
+        threading.Thread(target=trim_thumb_cache, daemon=True,
+                         args=(PREVIEW_MAX_FILES, thumb_dir() / PREVIEW_DIR)).start()
         _DESKTOP_HOOK["fn"] = None
         if self._stop_instance:
             self._stop_instance()

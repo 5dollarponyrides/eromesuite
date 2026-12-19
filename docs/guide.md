@@ -90,7 +90,12 @@ each album folder. The tab scans your Library the first time you open it;
   screenshot at the top of the README): a picture from the album, else a frame
   from the first video if [ffmpeg](https://ffmpeg.org/download.html) is
   installed, else the preview Erome shows for the album. The number in the top right
-  corner of each cover is how many files you have from that album.
+  corner of each cover is how many files you have from that album. Rest the
+  mouse on a cover and it cycles through the album: its pictures, and with
+  ffmpeg installed a few frames from each video. The marks along the bottom
+  show where it is. The first time takes a moment per album while the
+  pictures are made; after that they are kept. **More** has **Turn off
+  preview on hover**.
 - **Uploaders** shows one line per uploader: how many albums, files and how
   much space you have from them, the latest download, and whether files are
   missing or the uploader is on your Watchlist. The search and the filter apply
