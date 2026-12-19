@@ -5069,11 +5069,19 @@ class LibraryGrid(ttk.Frame):
                                fill=bg, outline="", tags="tile")
             c.create_text(x + 12, top + 10, text=text, anchor="w", font=small,
                           fill=fg_, tags="tile")
+        right = x + self.TW - 6       # top right: file count, then "watched" left of it
+        count = str(a["present"])
+        w = font.measure(f" {count} ") + 6
+        c.create_rectangle(right - w, y + 6, right, y + 26,
+                           fill="#000000", outline="", tags=("tile", "count"))
+        c.create_text(right - w // 2, y + 16, text=count, anchor="center",
+                      font=small, fill="#ffffff", tags=("tile", "count"))
+        right -= w + 4
         if a["id"] in self.app.watched_albums:
             w = font.measure(" watched ") + 6
-            c.create_rectangle(x + self.TW - 6 - w, y + 6, x + self.TW - 6, y + 26,
+            c.create_rectangle(right - w, y + 6, right, y + 26,
                                fill=pal.get("info", "#3498db"), outline="", tags="tile")
-            c.create_text(x + self.TW - 6 - w + 6, y + 16, text="watched", anchor="w",
+            c.create_text(right - w + 6, y + 16, text="watched", anchor="w",
                           font=small, fill="#ffffff", tags="tile")
         fg = "#ffffff" if chosen else pal.get("fg", "#eee")
         c.create_text(x, y + self.TH + 6, anchor="nw", tags="tile", font=font, fill=fg,

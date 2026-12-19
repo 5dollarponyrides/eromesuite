@@ -124,6 +124,9 @@ check("the sort puts deleted albums first", [a["id"] for a in app.lib_view][-1] 
 app.lib_mode_var.set("grid"); app._lib_mode_changed(); pump(0.4)
 texts = [app.lib_grid.canvas.itemcget(i, "text") for i in app.lib_grid.canvas.find_withtag("tile") if app.lib_grid.canvas.type(i) == "text"]
 check("the covers show a deleted badge", texts.count("deleted from Erome") == 2, texts)
+gc = app.lib_grid.canvas
+counts = sorted(gc.itemcget(i, "text") for i in gc.find_withtag("count") if gc.type(i) == "text")
+check("each cover shows its file count top right", counts == sorted(str(a["present"]) for a in app.lib_view), counts)
 app.lib_mode_var.set("list"); app._lib_mode_changed(); pump(0.2)
 target = next(i for i in app.lib_tree.get_children() if app.lib_view[int(i)]["id"] == "DELE0001")
 app.lib_tree.selection_set(target)

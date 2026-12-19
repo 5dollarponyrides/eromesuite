@@ -89,7 +89,8 @@ each album folder. The tab scans your Library the first time you open it;
   Clicking a column heading sorts by it too. **Covers** shows a picture for each album (the
   screenshot at the top of the README): a picture from the album, else a frame
   from the first video if [ffmpeg](https://ffmpeg.org/download.html) is
-  installed, else the preview Erome shows for the album.
+  installed, else the preview Erome shows for the album. The number in the top right
+  corner of each cover is how many files you have from that album.
 
 The buttons under the list work on the selected albums. The less common ones
 are under **More**, and right-click gives everything:
