@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Erome Enhancement Suite
 // @namespace    https://github.com/5dollarponyrides/eromesuite
-// @version      3.9.1
+// @version      3.10.0
 // @description  Infinite scroll, content filtering, blacklists, favorites, keyboard navigation, sorting, video player enhancements, and more.
 // @author       EES
 // @match        https://www.erome.com/*
@@ -21,7 +21,7 @@
 // ==/UserScript==
 (function () {
     'use strict';
-    const EES_VERSION = '3.9.1'; // single source of truth - header comment must match
+    const EES_VERSION = '3.10.0'; // single source of truth - header comment must match
     // =========================================================================
     // STORAGE (GM storage - persists across sessions/incognito, unlike localStorage)
     // =========================================================================
@@ -32,6 +32,7 @@
     const SCROLL_KEY = 'ees_scroll'; // intentionally sessionStorage - scroll restore should die with the session
     const VOLUME_KEY = 'ees_volume';
     const SPEED_KEY = 'ees_speed';
+    const BACKUP_KEY = 'ees_backup'; // { last: last export, asked: last reminder }
     const VIEWED_MAX_AGE_DAYS = 90; // used by the "clear old" button
     const DEFAULTS = {
         contentFilter: 'videos',
@@ -43,6 +44,7 @@
         sortMode: 'default',
         previewContent: 'videos', // what the mobile tap-preview cycles: videos | images | all
         previewButtons: 'auto',   // ▶ button visibility: auto (touch devices) | always | off
+        backupReminderDays: 30,   // remind to export a backup this often; 0 = never
     };
     // JSON values with one-time migration from localStorage
     function gmLoad(key, fallback) {
@@ -441,7 +443,7 @@
     // =========================================================================
     // UTILITIES
     // =========================================================================
-    function toast(msg, actionLabel, actionFn) {
+    function toast(msg, actionLabel, actionFn, ms) {
         let el = document.getElementById('ees-toast');
         if (!el) { el = document.createElement('div'); el.id = 'ees-toast'; document.body.appendChild(el); }
         el.textContent = msg;
@@ -464,7 +466,7 @@
         el._t = setTimeout(() => {
             el.classList.remove('ees-show');
             el.style.pointerEvents = 'none';
-        }, actionLabel ? 5000 : 2200);
+        }, ms || (actionLabel ? 5000 : 2200));
     }
     function timeAgo(ts) {
         const s = Math.floor((Date.now() - ts) / 1000);
@@ -1017,6 +1019,12 @@
                         <button class="ees-btn-small ees-btn-secondary" id="ees-import-btn">Import settings</button>
                     </div>
                     <input type="file" id="ees-import-file" accept=".json" style="display:none">
+                    <div class="ees-number-row" style="margin-top:6px">
+                        <span class="ees-toggle-text">Remind me to back up every</span>
+                        <input type="number" class="ees-number-input" id="ees-backupdays" min="0" step="1" value="${settings.backupReminderDays}">
+                        <span class="ees-number-unit">days</span>
+                    </div>
+                    <div class="ees-hint" style="margin-top:2px">${lastBackupLabel()}. 0 turns the reminder off.</div>
                     <div class="ees-export-row" style="margin-top:6px">
                         <button class="ees-btn-small ees-btn-secondary" id="ees-clear-old-viewed-btn">Clear viewed &gt;${VIEWED_MAX_AGE_DAYS}d old</button>
                         <button class="ees-btn-small ees-btn-danger" id="ees-clear-viewed-btn">Clear all viewed (${viewedAlbums.size})</button>
@@ -1074,6 +1082,7 @@
             settings.hideVerifiedUsers = document.getElementById('ees-hideverified').checked;
             settings.minVideoDuration = Math.max(0, parseInt(document.getElementById('ees-mindur').value, 10) || 0);
             settings.blacklistKeywords = document.getElementById('ees-keywords').value.trim();
+            settings.backupReminderDays = Math.max(0, parseInt(document.getElementById('ees-backupdays').value, 10) || 0);
             settings.sortMode = document.getElementById('ees-sort').value;
             const pf = overlay.querySelector('#ees-preview-filter input:checked');
             settings.previewContent = pf ? pf.value : 'videos';
@@ -1109,7 +1118,7 @@
         document.getElementById('ees-clear-viewed-btn').addEventListener('click', () => {
             if (!confirm(`Clear ${viewedAlbums.size} viewed albums?`)) return;
             viewedAlbums = new Map(); saveViewed();
-            toast('Viewed histEntries cleared');
+            toast('Viewed history cleared');
         });
         // Clear blocked
         document.getElementById('ees-clear-blocked-btn').addEventListener('click', () => {
@@ -1119,24 +1128,7 @@
             setTimeout(() => location.reload(), 500);
         });
         // Export
-        document.getElementById('ees-export-btn').addEventListener('click', () => {
-            const data = {
-                settings,
-                viewedAlbums: Object.fromEntries(viewedAlbums),
-                blockedUsers,
-                favoriteUsers,
-                history: histEntries,
-                exportDate: new Date().toISOString(),
-                version: EES_VERSION,
-            };
-            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-            const a = document.createElement('a');
-            a.href = URL.createObjectURL(blob);
-            a.download = `ees-backup-${new Date().toISOString().slice(0,10)}.json`;
-            a.click();
-            URL.revokeObjectURL(a.href);
-            toast('Settings exported');
-        });
+        document.getElementById('ees-export-btn').addEventListener('click', exportBackup);
         // Import (handles both old array-format and new object-format viewed data)
         document.getElementById('ees-import-btn').addEventListener('click', () => {
             document.getElementById('ees-import-file').click();
@@ -1159,7 +1151,7 @@
                     }
                     if (Array.isArray(data.blockedUsers)) { blockedUsers = data.blockedUsers; saveBlockedUsers(); }
                     if (Array.isArray(data.favoriteUsers)) { favoriteUsers = data.favoriteUsers; saveFavoriteUsers(); }
-                    if (Array.isArray(data.histEntries)) { histEntries = data.histEntries.filter(h => h && h.url && h.kind); saveHistory(); }
+                    if (Array.isArray(data.history)) { histEntries = data.history.filter(h => h && h.url && h.kind); saveHistory(); }
                     toast('Imported - reloading…');
                     setTimeout(() => location.reload(), 500);
                 } catch { toast('Invalid file'); }
@@ -1169,7 +1161,53 @@
         return overlay;
     }
     // =========================================================================
-    // HISTORY: the albums and profiles you opened, newest first. Kept only in
+    // BACKUP: the export file, and a reminder to make one. Everything lives in
+    // the userscript manager's storage, which is lost with the manager or the
+    // browser profile, so the script asks now and then.
+    // =========================================================================
+    const DAY_MS = 86400000;
+    const BACKUP_ASK_AGAIN_DAYS = 7; // after a reminder is ignored
+    const BACKUP_WORTH = 20;         // remembered items before a backup matters
+    function exportBackup() {
+        const data = {
+            settings,
+            viewedAlbums: Object.fromEntries(viewedAlbums),
+            blockedUsers,
+            favoriteUsers,
+            history: histEntries,
+            exportDate: new Date().toISOString(),
+            version: EES_VERSION,
+        };
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `ees-backup-${new Date().toISOString().slice(0,10)}.json`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        gmSave(BACKUP_KEY, { ...gmLoad(BACKUP_KEY, {}), last: Date.now() });
+        toast('Settings exported');
+    }
+    function lastBackupLabel() {
+        const last = gmLoad(BACKUP_KEY, {}).last;
+        return last ? `Last backup: ${new Date(last).toLocaleDateString()}` : 'No backup made yet';
+    }
+    function maybeRemindBackup() {
+        const days = settings.backupReminderDays;
+        if (!(days > 0)) return;
+        const kept = viewedAlbums.size + favoriteUsers.length + blockedUsers.length + histEntries.length;
+        if (kept < BACKUP_WORTH) return;
+        const st = gmLoad(BACKUP_KEY, {});
+        const now = Date.now();
+        if (st.last && now - st.last < days * DAY_MS) return;
+        if (st.asked && now - st.asked < BACKUP_ASK_AGAIN_DAYS * DAY_MS) return;
+        gmSave(BACKUP_KEY, { ...st, asked: now }); // saved first, so other tabs stay quiet
+        const ago = st.last ? Math.floor((now - st.last) / DAY_MS) : 0;
+        toast(st.last ? `Your last backup was ${ago} days ago.`
+            : 'Your viewed albums, favorites and history have no backup yet.',
+            'Back up now', exportBackup, 15000);
+    }
+    // =========================================================================
+    // HISTORY: the albums, profiles and searches you opened, newest first. Kept only in
     // this browser (GM storage), capped at HISTORY_MAX entries. Opened with
     // the clock button above the gear, or H.
     // =========================================================================
@@ -1190,6 +1228,11 @@
         if (!m || NOT_PROFILES.has(m[1].toLowerCase())) return null;
         // A profile page shows albums; an unknown site page does not.
         return document.querySelector('#albums, .album') ? decodeURIComponent(m[1]) : null;
+    }
+    // The words of a search results page (every page of it is one entry).
+    function searchOfPage() {
+        if (!/^\/search\/?$/.test(location.pathname)) return '';
+        return (new URLSearchParams(location.search).get('q') || '').replace(/\s+/g, ' ').trim();
     }
     function textOf(el) {
         if (!el) return '';
@@ -1213,6 +1256,9 @@
                 videos, photos: groups.length - videos,
                 cover: og ? og.content : '',
             };
+        } else if (searchOfPage()) {
+            const q = searchOfPage();
+            entry = { kind: 'search', url: `https://www.erome.com/search?q=${encodeURIComponent(q)}`, title: q };
         } else {
             const name = profileNameOfPage();
             if (!name) return;
@@ -1335,10 +1381,11 @@
             const pic = h.kind === 'album'
                 ? (h.cover ? `<img class="ees-hist-pic" loading="lazy" referrerpolicy="no-referrer" src="${escHtml(h.cover)}" alt="">`
                            : '<div class="ees-hist-pic">▣</div>')
+                : h.kind === 'search' ? '<div class="ees-hist-av">🔍</div>'
                 : `<div class="ees-hist-av">${escHtml((h.title[0] || '?').toUpperCase())}</div>`;
             const bits = h.kind === 'album'
                 ? [h.user, countsLabel(h)].filter(Boolean).map(escHtml)
-                : ['Profile'];
+                : [h.kind === 'search' ? 'Search' : 'Profile'];
             if (h.opens > 1) bits.push(`opened ${h.opens} times`);
             if (h.sent) bits.push('<span class="ees-hist-sent">sent to Erome Suite</span>');
             const send = h.kind === 'album'
@@ -1350,7 +1397,7 @@
                 <button class="ees-hist-ic" data-act="remove" title="Remove from history">✕</button></a>`;
         });
         if (!rows.length) html = `<div class="ees-hist-empty">${histEntries.length
-            ? 'Nothing matches.' : 'Albums and profiles you open show up here.'}</div>`;
+            ? 'Nothing matches.' : 'Albums, profiles and searches you open show up here.'}</div>`;
         histPanel.querySelector('.ees-hist-list').innerHTML = html;
         histPanel.querySelector('.ees-hist-count').textContent =
             `${histEntries.length} of ${HISTORY_MAX} kept · only in this browser`;
@@ -1362,7 +1409,7 @@
             <div class="ees-hist-head"><b>History</b><span>H to open or close</span>
                 <button class="ees-hist-ic" data-act="close" title="Close (Esc)">✕</button></div>
             <div class="ees-hist-bar">
-                <div class="ees-hist-seg"><button data-f="all" class="ees-on">All</button><button data-f="album">Albums</button><button data-f="profile">Profiles</button></div>
+                <div class="ees-hist-seg"><button data-f="all" class="ees-on">All</button><button data-f="album">Albums</button><button data-f="profile">Profiles</button><button data-f="search">Searches</button></div>
                 <input type="search" placeholder="Search titles and uploaders">
             </div>
             <div class="ees-hist-list"></div>
@@ -2426,6 +2473,7 @@
         addFAB();
         addHistoryButton();
         try { recordHistory(); } catch (err) { console.warn('[EES] history:', err); }
+        try { maybeRemindBackup(); } catch (err) { console.warn('[EES] backup reminder:', err); }
         fixLazyImages();
         if (getPageType() === 'album') {
             handleAlbumPage();

@@ -1,7 +1,7 @@
 # Erome Enhancement Suite (userscript)
 
 A userscript for erome.com in your browser: infinite scroll, filters,
-blacklists, favourites, keyboard navigation, better video controls, and a
+blacklists, favorites, keyboard navigation, better video controls, and a
 direct line to the Erome Suite app. It works on its own; the app is optional.
 
 - [Installing](#installing)
@@ -34,13 +34,13 @@ own.
   going past the point where the site's own loader stops.
 - **Show**: all albums, only albums with videos, or only albums with images.
 - **Sort albums by** the site's order, most or least viewed, or most or least
-  media. Favourite users always sort to the top.
+  media. Favorite users always sort to the top.
 - **Viewed albums** fade out once you have opened them, or can be hidden
   altogether (**Hide viewed albums**). V marks or unmarks one by hand.
 - **Hide verified users**.
 - **Keyword blacklist**: albums with any of these words in the title are
   hidden (comma-separated).
-- **Favourites and blocks**: hover an album card and click ☆ to favourite its
+- **Favorites and blocks**: hover an album card and click ☆ to favorite its
   uploader or ✕ to block them (with Undo). Blocked users' albums disappear
   everywhere. The ⚙ button shows how many albums are hidden on the page.
 - **Scroll position** is remembered when you open an album and come back.
@@ -55,8 +55,8 @@ own.
 **Everywhere**:
 
 - **History**: the clock button above ⚙ (or H) lists the albums and profiles
-  you opened, newest first, grouped by day. Filter to albums or profiles,
-  search titles and uploaders, send an album to Erome Suite with ⬇, or remove
+  you opened and the searches you ran, newest first, grouped by day. Filter to
+  albums, profiles or searches, search titles and uploaders, send an album to Erome Suite with ⬇, or remove
   an entry with ✕. Opening a page again moves it to the top. It keeps the last
   300, and albums you sent to the app say so.
 
@@ -75,7 +75,7 @@ On listing pages:
 | Enter | Open the selected album |
 | Shift+Enter | Open it in a new tab |
 | V | Mark the selected album viewed, or not |
-| F | Favourite or unfavourite the uploader |
+| F | Favorite or unfavorite the uploader |
 | X | Block the uploader (Undo in the message that appears) |
 | D | Send the album to Erome Suite (the selected one, or the one under the mouse) |
 | Shift+D | Send every visible album to Erome Suite |
@@ -107,7 +107,7 @@ The script talks to [Erome Suite](../README.md) through the clipboard. Turn on
 | **Shift+D** on a listing page | Every album on the page is queued |
 | **W** on an album | The album is added to [watched albums](guide.md#watched-albums): the app looks at it again on every watchlist check and downloads files the uploader adds later |
 | Menu > **Send this login to Erome Suite** | The app takes over your browser's Erome login, for **My liked albums**. The app says whether it was enough |
-| ⚙ > **Export settings** | The app's **Import favourites from userscript backup...** (Watchlist tab) adds every user you starred |
+| ⚙ > **Export settings** | The app's **Import favorites from userscript backup...** (Watchlist tab) adds every user you starred |
 
 The menu items are in your userscript manager's menu (the Tampermonkey or
 Violentmonkey icon) while you are on erome.com: **Watch this album in Erome
@@ -118,7 +118,7 @@ sent.
 
 ## Your data
 
-Everything the script remembers (settings, favourites, blocked users, viewed
+Everything the script remembers (settings, favorites, blocked users, viewed
 albums, history) stays in your browser, in the userscript manager's storage. Nothing is
 sent anywhere.
 
@@ -127,6 +127,13 @@ The ⚙ panel's **Data Management** section has **Export settings** and
 **Clear viewed** (older than 90 days, or all), **Clear blocked** and **Reset
 all**. The backup includes your history; **Clear history** is at the bottom of
 the History panel.
+
+All of this is lost if you remove the userscript manager or the browser
+profile, so the script reminds you to export a backup: once you have a fair
+amount saved and the last backup is more than 30 days old (or there is none),
+a message offers **Back up now**. Ignore it and it asks again a week later.
+**Remind me to back up every ... days** in Data Management changes how often;
+0 turns it off.
 
 Something not working? Long-press the ⚙ button (or use the manager's menu >
 **Copy debug report**) and paste the report into a problem report on GitHub.

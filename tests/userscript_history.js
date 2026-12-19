@@ -88,6 +88,58 @@ const run = async () => {
   await new Promise(r => setTimeout(r, 1400)); // first filter pass runs after 1.2 s
   const g = w.document.querySelectorAll('.media-group');
   check('a picture in an album titled "videollamada" is hidden by the Videos filter', g[1].classList.contains('ees-hidden') && !g[0].classList.contains('ees-hidden'), [g[0].className, g[1].className]);
+  // 3.10.0: searches in History
+  store.ees_history = '[]';
+  const listing = '<div id="albums"><div class="album"><a class="album-link" href="/a/AAAA0001">x</a></div></div>';
+  w = await page('https://www.erome.com/search?q=beach+trip', listing);
+  w = await page('https://www.erome.com/search?q=beach+trip&page=2', listing);
+  w = await page('https://www.erome.com/search', listing);
+  h = JSON.parse(store.ees_history);
+  check('a search is recorded once, whatever the page', h.length === 1 && h[0].kind === 'search' && h[0].title === 'beach trip' && h[0].opens === 2 && h[0].url === 'https://www.erome.com/search?q=beach%20trip', h);
+  w.document.getElementById('ees-hist-fab').click();
+  const hp = w.document.getElementById('ees-hist');
+  hp.querySelector('.ees-hist-seg [data-f="search"]').click();
+  check('the Searches filter lists it', hp.querySelectorAll('.ees-hist-row').length === 1 && hp.querySelector('.ees-hist-s').textContent.startsWith('Search'), hp.querySelector('.ees-hist-list').innerHTML);
+  // 3.10.0: backup reminder
+  const toastOf = win => { const t = win.document.getElementById('ees-toast'); return t && t.classList.contains('ees-show') ? t.textContent : ''; };
+  delete store.ees_backup;
+  check('little to lose: no reminder', !toastOf(w), toastOf(w));
+  store.ees_viewed = JSON.stringify(Object.fromEntries(Array.from({ length: 30 }, (_, i) => ['https://www.erome.com/a/V' + i, Date.now()])));
+  w = await page('https://www.erome.com/explore', listing);
+  check('with data and no backup, it reminds', toastOf(w).includes('no backup yet') && toastOf(w).includes('Back up now'), toastOf(w));
+  w = await page('https://www.erome.com/explore', listing);
+  check('the next page (or tab) is not asked again', !toastOf(w), toastOf(w));
+  store.ees_backup = JSON.stringify({ asked: Date.now() - 8 * 86400000 });
+  w = await page('https://www.erome.com/explore', listing);
+  check('a week later it asks again', toastOf(w).includes('no backup yet'), toastOf(w));
+  let saved = null;
+  w.Blob = class { constructor(parts) { this.parts = parts; } }; // jsdom's Blob cannot be read back
+  w.URL.createObjectURL = b => { saved = b; return 'blob:x'; }; w.URL.revokeObjectURL = () => {};
+  w.HTMLAnchorElement.prototype.click = function () {};
+  w.document.querySelector('.ees-toast-action').click();
+  check('Back up now exports and notes the date', !!saved && JSON.parse(store.ees_backup).last > Date.now() - 5000, store.ees_backup);
+  w = await page('https://www.erome.com/explore', listing);
+  check('after a backup it stays quiet', !toastOf(w), toastOf(w));
+  store.ees_backup = JSON.stringify({ last: Date.now() - 40 * 86400000 });
+  w = await page('https://www.erome.com/explore', listing);
+  check('an old backup is reminded with its age', toastOf(w).includes('40 days ago'), toastOf(w));
+  store.ees_backup = JSON.stringify({ last: Date.now() - 40 * 86400000 });
+  store.ees_settings = JSON.stringify({ backupReminderDays: 0 });
+  w = await page('https://www.erome.com/explore', listing);
+  check('0 days turns the reminder off', !toastOf(w), toastOf(w));
+  delete store.ees_settings;
+  // 3.10.0: a backup file brings history back (it did not before)
+  const backup = saved.parts.join('');
+  check('the backup holds the history', JSON.parse(backup).history.length === 1 && JSON.parse(backup).history[0].kind === 'search');
+  store.ees_history = '[]';
+  w = await page('https://www.erome.com/explore', listing);
+  w.document.getElementById('ees-fab').click();
+  const fileInput = w.document.getElementById('ees-import-file');
+  Object.defineProperty(fileInput, 'files', { value: [new w.File([backup], 'ees-backup.json', { type: 'application/json' })] });
+  fileInput.dispatchEvent(new w.Event('change'));
+  await new Promise(r => setTimeout(r, 200));
+  h = JSON.parse(store.ees_history);
+  check('importing a backup restores the history', h.length === 1 && h[0].title === 'beach trip', h);
   console.log(fails ? `${fails} FAILED` : 'all passed'); process.exit(fails ? 1 : 0);
 };
 run().catch(e => { console.log('ERROR', e); process.exit(1); });
