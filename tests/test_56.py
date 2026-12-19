@@ -1,4 +1,4 @@
-"""5.6.0: Tools, Settings, Library and Watchlist reorganised."""
+"""5.6.0: Tools, Settings, Library and Watchlist reorganized."""
 import os, sys, json, tempfile, time, threading
 from pathlib import Path
 plain = len(sys.argv) > 1 and sys.argv[1] == "plain"
@@ -60,7 +60,7 @@ check("running: the bar shows", app.task_bar.winfo_ismapped())
 check("with the tool and how far it got", wait(lambda: "checked 3 of 3" in app.task_lbl.cget("text")) and "Test tool" in app.task_lbl.cget("text"), app.task_lbl.cget("text"))
 check("and a progress bar that counts", str(app.task_prog.cget("mode")) == "determinate" and float(app.task_prog.cget("value")) == 3)
 go.set(); app.cancel_task()
-check("cancelled: the bar goes away", wait(lambda: not app.task_bar.winfo_ismapped()))
+check("canceled: the bar goes away", wait(lambda: not app.task_bar.winfo_ismapped()))
 
 print("=== Settings ===")
 check("five sections", mod.SETTINGS_PAGES == ["Downloads", "Background", "Notifications", "Login", "App"])
@@ -137,7 +137,7 @@ app.clear_log()
 shown = app.pull_run_log(); txt = app.log_text.get("1.0", "end")
 check("first look at a library: only the most recent run", shown == 4 and "2026-11-28" not in txt and "Scheduled run, 2026-11-29" in txt, (shown, txt))
 check("the times are the run's own", "22:20:01  Scheduled run, 2026-11-29" in txt and "22:20:01     Scheduled run finished" in txt, txt)
-check("warnings keep their colour", "warn" in app.log_text.tag_names(app.log_text.search("Notification not sent", "1.0")))
+check("warnings keep their color", "warn" in app.log_text.tag_names(app.log_text.search("Notification not sent", "1.0")))
 check("a half-written line waits", "half a line" not in txt)
 check("where it got to is remembered", app.cfg.get("run_log_seen", {}).get("path") == str(rl))
 check("nothing new: nothing shown", app.pull_run_log() == 0)

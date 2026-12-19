@@ -31,7 +31,7 @@ What is new compared with grabber v4 + rename tool
              files at a glance, re-check albums for new files, and repair
              missing files in one click.
   Watchlist  Saved profiles you can re-check for new albums. Imports your
-             favourites from the Enhancement Suite userscript backup.
+             favorites from the Enhancement Suite userscript backup.
   Rename     The rename tool and its Undo, now off the UI thread.
   Tools      Recovery scan, health check, duplicate finder, archive rebuild,
              CSV export.
@@ -111,7 +111,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 REQUIRED_PKGS = "requests beautifulsoup4 browser_cookie3 ttkbootstrap"
 
@@ -242,7 +242,7 @@ PROXY_SCHEMES = ("http", "https", "socks5", "socks5h", "socks4")
 
 
 def clean_proxy(url):
-    """Normalise what was typed in the Proxy field. '' means no proxy.
+    """Normalize what was typed in the Proxy field. '' means no proxy.
     'host:port' is taken as an http proxy. Raises ValueError with a sentence
     for the user when it cannot be a proxy address."""
     url = (url or "").strip()
@@ -1919,7 +1919,7 @@ def apply_renames(plans, root, log, log_name=RENAME_LOG, touch_info=True,
             log(f"{old_name} -> {final.name}", "dim")
 
     # info.json: record the new names, so the downloader's "already on disk"
-    # check still recognises these files and never fetches them again.
+    # check still recognizes these files and never fetches them again.
     if touch_info:
         by_folder = {}
         for _folder, old, new, parent in done:
@@ -3469,7 +3469,7 @@ def send_ntfy(url, title, message):
 # it now holds any number of notification addresses separated by spaces. Each
 # one goes through Apprise, which knows about a hundred services (ntfy, Discord,
 # Telegram, email, Pushover, Gotify...). A plain http(s) address Apprise does not
-# recognise is treated as an ntfy topic, which is what this field used to be,
+# recognize is treated as an ntfy topic, which is what this field used to be,
 # so a self-hosted ntfy keeps working unchanged.
 def split_notify_urls(text):
     return [u for u in re.split(r"[\s,]+", str(text or "").strip()) if u]
@@ -4006,7 +4006,7 @@ def fetch_login_form(session):
             elif user_field is None:
                 user_field = name
     if not user_field:
-        raise LoginError("the login form has no username field I recognise")
+        raise LoginError("the login form has no username field I recognize")
 
     page = r.text.lower()
     blocker = None
@@ -4855,6 +4855,23 @@ def schedule_uninstall():
 
 
 # ================================================================ GUI
+def uploader_totals(albums):
+    """Library albums grouped by uploader, whatever the capitals: one row per
+    uploader with the number of albums, files, bytes, missing files and the
+    latest download date."""
+    rows = {}
+    for a in albums:
+        name = a["uploader"] or ""
+        r = rows.setdefault(name.lower(), {"uploader": name, "albums": 0, "files": 0,
+                                           "size": 0, "missing": 0, "date": ""})
+        r["albums"] += 1
+        r["files"] += a["present"]
+        r["size"] += a["size"]
+        r["missing"] += len(a["missing"])
+        r["date"] = max(r["date"], a["date"] or "")
+    return list(rows.values())
+
+
 FINISHED_STATES = {"done", "skipped"}
 RETRY_STATES = {"queued", "stopped", "failed", "partial"}
 LIB_FILTERS = ["All albums", "Missing files", "Complete", "Has files gone from Erome",
@@ -4881,7 +4898,7 @@ MAX_TREE_ROWS = 3000
 def _s(widget, style):
     """Give a ttk widget one of this app's own styles (Muted.TLabel,
     Ghost.TButton...). Goes straight to Tk on purpose: ttkbootstrap 1.x
-    rewrites any style name it does not recognise when it is passed through
+    rewrites any style name it does not recognize when it is passed through
     the normal constructor, silently turning it back into the default."""
     widget.tk.call(widget._w, "configure", "-style", style)
     return widget
@@ -5238,6 +5255,9 @@ class App:
                                "gone"))
         self.lib_sort = (saved[0], saved[1]) if ok else ("date", True)
         self.lib_loading = False
+        self.lib_uploader = None        # Library shows only this uploader's albums
+        self.lib_up_rows = []           # the Uploaders view, as shown
+        self.lib_up_sort = ("albums", True)
         self.plans = []
         self.undo_rows = []
         self.watch = dict(cfg.get("watchlist") or {})
@@ -5736,7 +5756,11 @@ class App:
         self._btn(top, "Refresh", self.refresh_library, "ghost").pack(
             side="left", padx=8)
         self.lib_mode_var = tk.StringVar(value=self.cfg.get("library_view", "list"))
-        for text, val in (("List", "list"), ("Covers", "grid")):
+        if self.lib_mode_var.get() not in ("list", "grid", "uploaders"):
+            self.lib_mode_var.set("list")
+        self._lib_album_view = "grid" if self.lib_mode_var.get() == "grid" else "list"
+        self._lib_prev_mode = self.lib_mode_var.get()
+        for text, val in (("List", "list"), ("Covers", "grid"), ("Uploaders", "uploaders")):
             if HAS_TB:
                 rb = tb.Radiobutton(top, text=text, value=val, variable=self.lib_mode_var,
                                     bootstyle="info-outline-toolbutton",
@@ -5745,6 +5769,9 @@ class App:
                 rb = ttk.Radiobutton(top, text=text, value=val, variable=self.lib_mode_var,
                                      command=self._lib_mode_changed)
             rb.pack(side="left", padx=(8 if val == "list" else 0, 0))
+            if val == "uploaders":
+                Tip(rb, "One line per uploader with their albums, files and size. "
+                        "Double-click one to see only their albums.")
         # on its own line: the toolbar has no room left for it on a normal window
         self.lib_summary = _s(ttk.Label(tab, text="Open this tab to scan your library."), "Muted.TLabel")
         self.lib_summary.pack(fill="x", pady=(0, 6))
@@ -5757,13 +5784,33 @@ class App:
             ("date", "Downloaded", 115, "center", False),
             ("status", "Status", 210, "w", False),
         ]
+        # shown while the Library is narrowed to one uploader
+        self.lib_up_bar = ttk.Frame(tab)
+        self.lib_up_label = ttk.Label(self.lib_up_bar, text="")
+        self.lib_up_label.pack(side="left")
+        self._btn(self.lib_up_bar, "All uploaders", self.lib_all_uploaders, "ghost").pack(
+            side="left", padx=8)
         self.lib_body = ttk.Frame(tab)
         self.lib_body.pack(fill="both", expand=True)
         frame, self.lib_tree = self._tree(self.lib_body, cols, height=10, name="library")
         self.lib_list_frame = frame
         self.lib_grid = LibraryGrid(self.lib_body, self)
-        (self.lib_grid if self.lib_mode_var.get() == "grid" else frame).pack(
-            fill="both", expand=True)
+        up_cols = [
+            ("uploader", "Uploader", 300, "w", True),
+            ("albums", "Albums", 90, "center", False),
+            ("files", "Files", 90, "center", False),
+            ("size", "Size", 100, "e", False),
+            ("date", "Latest download", 130, "center", False),
+            ("status", "Status", 220, "w", False),
+        ]
+        self.lib_up_frame, self.lib_up_tree = self._tree(self.lib_body, up_cols, height=10,
+                                                         name="uploaders")
+        for cid, *_ in up_cols:
+            self.lib_up_tree.heading(cid, command=lambda c=cid: self._sort_uploaders(c))
+        self.lib_up_tree.bind("<Double-1>", lambda e: self.lib_show_uploader())
+        self.lib_up_tree.bind("<Button-3>", self._lib_up_menu)
+        {"grid": self.lib_grid, "uploaders": self.lib_up_frame}.get(
+            self.lib_mode_var.get(), frame).pack(fill="both", expand=True)
         for cid, *_ in cols:
             self.lib_tree.heading(cid, command=lambda c=cid: self._sort_library(c))
         self.lib_tree.bind("<Double-1>", lambda e: self.lib_open_folder())
@@ -5813,7 +5860,7 @@ class App:
         ent.pack(side="left", padx=(6, 6))
         ent.bind("<Return>", lambda e: self.watch_add())
         self._btn(top, "Add", self.watch_add, "primary").pack(side="left")
-        b = self._btn(top, "Import favourites from userscript backup...",
+        b = self._btn(top, "Import favorites from userscript backup...",
                       self.watch_import, "ghost")
         b.pack(side="left", padx=10)
         Tip(b, "Pick an ees-backup-*.json exported from the Enhancement Suite "
@@ -6749,7 +6796,7 @@ class App:
     def cancel_task(self):
         if self.task and self.task.is_alive():
             self.task_stop.set()
-            self.log(f"Cancelling '{self.task_name}'...", "warn")
+            self.log(f"Canceling '{self.task_name}'...", "warn")
         else:
             self.log("No tool is running.", "dim")
 
@@ -6834,7 +6881,7 @@ class App:
             if lines and len(lines) <= 25 and all(parse_profile(l) for l in lines):
                 profiles = [parse_profile(l) for l in lines]
         if not albums and not profiles:
-            self.log("Nothing recognisable to add. Paste album links, profile links "
+            self.log("Nothing recognizable to add. Paste album links, profile links "
                      "or usernames.", "warn")
             return
         if albums:
@@ -7417,6 +7464,15 @@ class App:
                     and needle not in a["uploader"].lower() and needle not in a["id"].lower():
                 continue
             view.append(a)
+        self._render_uploaders(view)
+        if self.lib_uploader is not None:
+            view = [a for a in view if a["uploader"].lower() == self.lib_uploader.lower()]
+            self.lib_up_label.configure(
+                text=f"Showing only albums from {self.lib_uploader or '(no uploader)'}")
+            if not self.lib_up_bar.winfo_manager():
+                self.lib_up_bar.pack(fill="x", pady=(0, 6), before=self.lib_body)
+        else:
+            self.lib_up_bar.pack_forget()
         col, rev = self.lib_sort
         keys = {
             "title": lambda a: a["title"].lower(),
@@ -7449,6 +7505,8 @@ class App:
         total_files = sum(a["present"] for a in view)
         missing = sum(len(a["missing"]) for a in view)
         text = f"{len(view)} album(s)"
+        if self.lib_mode_var.get() == "uploaders":
+            text = f"{len(self.lib_up_rows)} uploader(s)   ·   " + text
         if len(view) != len(self.lib_albums):
             text += f" of {len(self.lib_albums)}"
         text += f"   ·   {total_files} files   ·   {fmt_bytes(total_size)}"
@@ -7460,7 +7518,78 @@ class App:
                                    "No downloaded albums found in this folder.")
         self._lib_update_repair()
 
+    def _render_uploaders(self, albums):
+        """Fill the Uploaders view from the albums the search and filter leave."""
+        rows = uploader_totals(albums)
+        col, rev = self.lib_up_sort
+        keys = {"uploader": lambda r: r["uploader"].lower(), "albums": lambda r: r["albums"],
+                "files": lambda r: r["files"], "size": lambda r: r["size"],
+                "date": lambda r: r["date"], "status": lambda r: r["missing"]}
+        rows.sort(key=lambda r: r["uploader"].lower())      # ties stay in name order
+        rows.sort(key=keys.get(col, keys["albums"]), reverse=rev)
+        tree = self.lib_up_tree
+        for cid, text in (("uploader", "Uploader"), ("albums", "Albums"), ("files", "Files"),
+                          ("size", "Size"), ("date", "Latest download"), ("status", "Status")):
+            mark = (" \u25bc" if rev else " \u25b2") if cid == col else ""
+            tree.heading(cid, text=text + mark)
+        tree.delete(*tree.get_children())
+        self.lib_up_rows = rows[:MAX_TREE_ROWS]
+        watched = {str(k).lower() for k in self.watch}
+        for i, r in enumerate(self.lib_up_rows):
+            status = []
+            if r["missing"]:
+                status.append(f"{r['missing']} missing")
+            if r["uploader"].lower() in watched:
+                status.append("in Watchlist")
+            tree.insert("", "end", iid=str(i), tags=("missing" if r["missing"] else "queued",),
+                        values=(r["uploader"] or "(no uploader)", r["albums"], r["files"],
+                                fmt_bytes(r["size"]), r["date"], "  ·  ".join(status)))
+
+    def _sort_uploaders(self, col):
+        cur, rev = self.lib_up_sort
+        self.lib_up_sort = (col, not rev if cur == col else col != "uploader")
+        self._render_library()
+
+    def _lib_up_selected(self):
+        out = []
+        for iid in self.lib_up_tree.selection():
+            try:
+                out.append(self.lib_up_rows[int(iid)]["uploader"])
+            except (ValueError, IndexError):
+                pass
+        return out
+
+    def lib_show_uploader(self):
+        """From the Uploaders view: the List or Covers view with only this uploader."""
+        names = self._lib_up_selected()
+        if not names:
+            return
+        self.lib_uploader = names[0]
+        self.lib_mode_var.set(self._lib_album_view)
+        self._lib_mode_changed()
+
+    def lib_all_uploaders(self):
+        self.lib_uploader = None
+        self._render_library()
+
+    def _lib_up_menu(self, event):
+        iid = self.lib_up_tree.identify_row(event.y)
+        if iid and iid not in self.lib_up_tree.selection():
+            self.lib_up_tree.selection_set(iid)
+        names = self._lib_up_selected()
+        if not names:
+            return
+        entries = [("Show their albums", self.lib_show_uploader)]
+        if names[0]:
+            entries.append(("Open profile on Erome", lambda: [
+                webbrowser.open(f"https://www.erome.com/{quote(n)}") for n in names[:5] if n]))
+            entries.append(("Copy name", lambda: self._copy("\n".join(n for n in names if n))))
+        self._popup(event, entries)
+
     def _lib_selected(self):
+        if self.lib_mode_var.get() == "uploaders":   # every album of the chosen uploaders
+            names = {n.lower() for n in self._lib_up_selected()}
+            return [a for a in self.lib_view if a["uploader"].lower() in names]
         out = []
         for iid in self.lib_tree.selection():
             try:
@@ -7479,11 +7608,24 @@ class App:
             webbrowser.open(a["url"])
 
     def _lib_mode_changed(self):
-        grid = self.lib_mode_var.get() == "grid"
-        (self.lib_list_frame if grid else self.lib_grid).pack_forget()
-        (self.lib_grid if grid else self.lib_list_frame).pack(fill="both", expand=True)
-        self.cfg["library_view"] = self.lib_mode_var.get()
+        mode = self.lib_mode_var.get()
+        grid = mode == "grid"
+        frames = {"list": self.lib_list_frame, "grid": self.lib_grid,
+                  "uploaders": self.lib_up_frame}
+        for f in frames.values():
+            f.pack_forget()
+        frames[mode].pack(fill="both", expand=True)
+        self.cfg["library_view"] = mode
         self._schedule_save()
+        if mode == "uploaders":
+            self.lib_uploader = None        # this view is about all of them
+        else:
+            self._lib_album_view = mode
+        if "uploaders" in (mode, self._lib_prev_mode):
+            self._render_library()          # the count line and the one-uploader bar differ
+        self._lib_prev_mode = mode
+        if mode == "uploaders":
+            return
         if grid:
             self.root.after_idle(lambda: self.lib_grid.redraw(relayout=True))
         else:
@@ -7674,7 +7816,7 @@ class App:
         added = sum(self._watch_put(parse_profile(str(u))) for u in users)
         self._refresh_watch_tree()
         self._schedule_save()
-        self.log(f"Imported {added} new profile(s) from {len(users)} favourite(s).", "ok")
+        self.log(f"Imported {added} new profile(s) from {len(users)} favorite(s).", "ok")
 
     def watch_remove(self):
         for name in self.watch_tree.selection():
@@ -7821,6 +7963,10 @@ class App:
             return
         self.lib_filter_var.set(LIB_FILTERS[0])
         self.lib_search_var.set(sel[0])      # the id is unique; titles may not be
+        self.lib_uploader = None
+        if self.lib_mode_var.get() == "uploaders":
+            self.lib_mode_var.set(self._lib_album_view)
+            self._lib_mode_changed()
         self.nb.select(self.tab_library)
         if self._lib_job:    # the search box queued a render that would drop the selection
             self.root.after_cancel(self._lib_job)
@@ -8590,7 +8736,7 @@ class App:
                 header, info = browser_login(self.post, stop, info=extra)
                 result = ("ok", header, (info, extra.get("user_agent", "")))
             except InterruptedError:
-                result = ("cancelled", "", "")
+                result = ("canceled", "", "")
             except LoginError as e:
                 result = ("failed", str(e), "")
             except Exception as e:
@@ -8608,8 +8754,8 @@ class App:
                 self.log(f"  cookies: {report}", "dim")
                 if after:
                     after()
-            elif outcome == "cancelled":
-                self.log("Login cancelled.", "dim")
+            elif outcome == "canceled":
+                self.log("Login canceled.", "dim")
             else:
                 self.log(f"Login failed: {a}", "error")
                 if win.winfo_exists():
@@ -8778,7 +8924,7 @@ class App:
             self.log(f"Logged in as {user}. Session saved." + extra, "ok")
             self.log(f"  cookies: {info}", "dim")
             if not (state["form"] or {}).get("remember_field"):
-                self.log("  Erome's form had no 'remember me' box I could recognise, so "
+                self.log("  Erome's form had no 'remember me' box I could recognize, so "
                          "this session may expire quickly.", "warn")
             if after:
                 after()

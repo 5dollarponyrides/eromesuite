@@ -79,7 +79,7 @@ check("Erome says slow down: waits and asks again, not marked deleted", gone == 
 check("still not marked", "KEEP0001" not in mod.read_gone(lib))
 stop.set()
 gone, there, errors = mod.check_albums_on_erome(lib, list(albums.values()), mod.bare_session(), lambda m, *a: logs.append(m), stop, gap=0)
-check("a cancelled check stops at once", gone == [] and there == [])
+check("a canceled check stops at once", gone == [] and there == [])
 stop.clear()
 
 print("=== the cover lookup marks it too ===")

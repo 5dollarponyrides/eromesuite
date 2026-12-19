@@ -14,7 +14,7 @@ def load_app():
 
 class Fake:
     """State of the fake site. pages: path -> html. files: path -> bytes.
-    behave: path -> list of one-shot behaviours consumed per request."""
+    behave: path -> list of one-shot behaviors consumed per request."""
     def __init__(self):
         self.pages, self.files, self.behave = {}, {}, {}
         self.hits = []          # (path, range header)

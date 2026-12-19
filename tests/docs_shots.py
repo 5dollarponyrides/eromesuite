@@ -21,7 +21,7 @@ W, H = 1200, 860
 
 
 def cover(path, hue):
-    """An abstract picture: a soft two-colour gradient with a few circles."""
+    """An abstract picture: a soft two-color gradient with a few circles."""
     img = Image.new("RGB", (640, 480))
     d = ImageDraw.Draw(img)
     a = [int(c * 255) for c in colorsys.hsv_to_rgb(hue, 0.55, 0.75)]

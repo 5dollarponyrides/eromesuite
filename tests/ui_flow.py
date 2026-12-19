@@ -138,7 +138,7 @@ check("check queued only the album not yet downloaded", wait(lambda: not app.lis
 check("watchlist row updated", wait(lambda: app.watch["someuser"].get("known") == 3 and app.watch["someuser"].get("new") == 1, 3), app.watch)
 ees = tmp / "ees-backup.json"; ees.write_text(json.dumps({"favoriteUsers": ["alpha_1", "beta.two", "someuser"], "viewedAlbums": {}}))
 mod.filedialog.askopenfilename = lambda *a, **k: str(ees); app.watch_import()
-check("userscript favourites imported, no duplicates", sorted(app.watch) == ["alpha_1", "beta.two", "someuser"], sorted(app.watch))
+check("userscript favorites imported, no duplicates", sorted(app.watch) == ["alpha_1", "beta.two", "someuser"], sorted(app.watch))
 
 print("=== settings ===")
 app.layout_var.set("{title}_{n}{ext}"); pump(0.1)

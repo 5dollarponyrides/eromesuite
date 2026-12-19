@@ -91,6 +91,12 @@ each album folder. The tab scans your Library the first time you open it;
   from the first video if [ffmpeg](https://ffmpeg.org/download.html) is
   installed, else the preview Erome shows for the album. The number in the top right
   corner of each cover is how many files you have from that album.
+- **Uploaders** shows one line per uploader: how many albums, files and how
+  much space you have from them, the latest download, and whether files are
+  missing or the uploader is on your Watchlist. The search and the filter apply
+  here too. Double-click an uploader to see only their albums in List or
+  Covers; **All uploaders** above the list goes back. The buttons under the
+  list work on every album of the uploaders you select.
 
 The buttons under the list work on the selected albums. The less common ones
 are under **More**, and right-click gives everything:
@@ -131,7 +137,7 @@ Watched albums and Left out.
 ![Watchlist tab, Profiles](images/watchlist.png)
 
 Profiles you want to keep up with. Type a username or paste a profile link and
-click **Add**. **Import favourites from userscript backup...** adds every user
+click **Add**. **Import favorites from userscript backup...** adds every user
 you starred in the userscript (pick its `ees-backup-*.json` file).
 
 **Check all for new albums** (or **Check selected**) lists each profile's
@@ -303,7 +309,7 @@ Only needed for My liked albums.
 
 ### App
 
-- **Look**: the colour theme.
+- **Look**: the color theme.
 - **Move or reset your settings**: **Export...** saves your settings,
   watchlist, watched albums and queue to one file, for a new PC or as a backup
   (never your login). **Import...** reads such a file. **Reset to defaults**
