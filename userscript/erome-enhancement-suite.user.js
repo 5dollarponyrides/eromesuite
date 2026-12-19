@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Erome Enhancement Suite
 // @namespace    https://github.com/5dollarponyrides/eromesuite
-// @version      3.10.0
+// @version      3.11.0
 // @description  Infinite scroll, content filtering, blacklists, favorites, keyboard navigation, sorting, video player enhancements, and more.
 // @author       EES
 // @match        https://www.erome.com/*
@@ -21,7 +21,7 @@
 // ==/UserScript==
 (function () {
     'use strict';
-    const EES_VERSION = '3.10.0'; // single source of truth - header comment must match
+    const EES_VERSION = '3.11.0'; // single source of truth - header comment must match
     // =========================================================================
     // STORAGE (GM storage - persists across sessions/incognito, unlike localStorage)
     // =========================================================================
@@ -45,6 +45,7 @@
         previewContent: 'videos', // what the mobile tap-preview cycles: videos | images | all
         previewButtons: 'auto',   // ▶ button visibility: auto (touch devices) | always | off
         backupReminderDays: 30,   // remind to export a backup this often; 0 = never
+        highlightFollowing: true, // mark albums from uploaders you follow on Erome
     };
     // JSON values with one-time migration from localStorage
     function gmLoad(key, fallback) {
@@ -351,6 +352,13 @@
         /* ---- Keyboard nav highlight ---- */
         .album.ees-nav-active { outline: 3px solid #6c5ce7; outline-offset: 2px; border-radius: 4px; }
         .album.ees-favorited.ees-nav-active { outline: 3px solid #6c5ce7; }
+        /* ---- Uploaders you follow on Erome ---- */
+        .album.ees-following .album-user, a#user_name.ees-following-name {
+            background: #00d2d3; color: #04282a !important; font-weight: 700;
+            padding: 1px 6px; border-radius: 3px;
+        }
+        .album.ees-following .album-user::before, a#user_name.ees-following-name::before { content: '✓ '; }
+        .album.ees-following:not(.ees-favorited):not(.ees-nav-active) { outline: 2px solid #00d2d3b0; outline-offset: -2px; border-radius: 4px; }
         /* ---- Handed to Erome Suite (desktop downloader) ---- */
         /* Top-center: the four corners and bottom-center are already taken. */
         .album.ees-sent::after {
@@ -965,6 +973,12 @@
                     <div style="margin-top:12px">
                         <span class="ees-label">🚫 Blocked (${blockedUsers.length})</span>
                         <div class="ees-user-list" id="ees-blocked-list">${buildUserListHtml(blockedUsers, 'No blocked users')}</div>
+                        <div class="ees-toggle-row" style="margin-top:12px">
+                            <span class="ees-toggle-text">Highlight uploaders I follow on Erome</span>
+                            <label class="ees-switch"><input type="checkbox" id="ees-hlfollowing" ${settings.highlightFollowing ? 'checked' : ''}><span class="ees-slider"></span></label>
+                        </div>
+                        <div class="ees-hint" id="ees-following-hint">${escHtml(followingLabel())}</div>
+                        <div class="ees-btn-row" style="margin:6px 0 10px"><button class="ees-btn" id="ees-following-btn">Read my Following list again</button></div>
                         <div class="ees-hint">Hover album cards: ✕ blocks, ☆ favorites. Or use X / F with keyboard nav. On touch screens these buttons are always visible, and ▶ plays a thumbnail preview.</div>
                     </div>
                 </div>
@@ -1065,6 +1079,13 @@
                 toast(`Unblocked ${user}`);
             });
         });
+        document.getElementById('ees-following-btn').addEventListener('click', async () => {
+            const hint = document.getElementById('ees-following-hint');
+            hint.textContent = 'Reading your Following list...';
+            const ok = await refreshFollowing(true);
+            hint.textContent = ok ? followingLabel()
+                : 'Could not read it. Log in to Erome in this browser, then try again.';
+        });
         // Favorite user removal
         overlay.querySelectorAll('#ees-favorite-list button').forEach(btn => {
             btn.addEventListener('click', () => {
@@ -1080,6 +1101,7 @@
             settings.autoLoadPages = document.getElementById('ees-autoload').checked;
             settings.hideViewedAlbums = document.getElementById('ees-hideviewed').checked;
             settings.hideVerifiedUsers = document.getElementById('ees-hideverified').checked;
+            settings.highlightFollowing = document.getElementById('ees-hlfollowing').checked;
             settings.minVideoDuration = Math.max(0, parseInt(document.getElementById('ees-mindur').value, 10) || 0);
             settings.blacklistKeywords = document.getElementById('ees-keywords').value.trim();
             settings.backupReminderDays = Math.max(0, parseInt(document.getElementById('ees-backupdays').value, 10) || 0);
@@ -1100,6 +1122,7 @@
             blockedUsers = []; saveBlockedUsers();
             favoriteUsers = []; saveFavoriteUsers();
             histEntries = []; saveHistory();
+            followState = { names: [], at: 0, tried: 0 }; followSet = new Set(); gmSave(FOLLOWING_KEY, followState);
             sessionStorage.removeItem(SCROLL_KEY);
             toast('Everything reset - reloading…');
             setTimeout(() => location.reload(), 500);
@@ -1205,6 +1228,131 @@
         toast(st.last ? `Your last backup was ${ago} days ago.`
             : 'Your viewed albums, favorites and history have no backup yet.',
             'Back up now', exportBackup, 15000);
+    }
+    // =========================================================================
+    // FOLLOWING: the uploaders you follow on Erome (www.erome.com/user/following),
+    // so their albums stand out in any list. Read about once a day, and again
+    // when you open that page or press a Follow button.
+    // =========================================================================
+    const FOLLOWING_KEY = 'ees_following'; // { names, at: last full read, tried: last attempt }
+    const FOLLOWING_EVERY_MS = DAY_MS;
+    const FOLLOWING_RETRY_MS = 10 * 60 * 1000;
+    const FOLLOWING_PAGE_GAP_MS = 1500; // between pages of the list, to stay clear of "429 Slow Down"
+    const FOLLOWING_MAX_PAGES = 40;     // 50 names a page
+    const FOLLOWING_PATH = /^\/user\/following\/?$/;
+    let followState = { names: [], at: 0, tried: 0, ...gmLoad(FOLLOWING_KEY, {}) };
+    let followSet = new Set((followState.names || []).map(n => n.toLowerCase()));
+    function isFollowed(name) {
+        return !!name && settings.highlightFollowing !== false && followSet.has(String(name).toLowerCase());
+    }
+    function followingLabel() {
+        if (!followState.at) return 'Your Following list has not been read yet. It is read when you are logged in to Erome.';
+        return `${followState.names.length} followed, list read ${timeAgo(followState.at)}.`;
+    }
+    function followedNamesIn(doc) {
+        return Array.from(doc.querySelectorAll('.user-list .user-list-name a:not(.user-list-icon):not(.user-list-avatar)'))
+            .map(a => a.textContent.trim()).filter(Boolean);
+    }
+    function markFollowedAlbum(albumEl) {
+        const on = isFollowed(getAlbumUsername(albumEl));
+        albumEl.classList.toggle('ees-following', on);
+        const u = albumEl.querySelector('.album-user');
+        if (u) { if (on) u.title = 'You follow this uploader'; else u.removeAttribute('title'); }
+    }
+    function markFollowing() {
+        document.querySelectorAll('.album').forEach(markFollowedAlbum);
+        const up = document.querySelector('a#user_name');
+        if (up) up.classList.toggle('ees-following-name', isFollowed(up.textContent.trim()));
+        renderHistory();
+    }
+    function setFollowing(names, at) {
+        const seen = new Set();
+        followState.names = names.filter(n => {
+            const k = n.toLowerCase();
+            if (seen.has(k)) return false;
+            seen.add(k); return true;
+        });
+        if (at) followState.at = at;
+        followSet = seen;
+        gmSave(FOLLOWING_KEY, followState);
+        markFollowing();
+    }
+    // One page of the list: its names and how many pages there are, or null
+    // when Erome answered with something else (logged out, it sends the login page).
+    async function fetchFollowingPage(n) {
+        const res = await fetch(`/user/following?page=${n}`, { credentials: 'same-origin' });
+        if (!res.ok) {
+            const wait = noteFetchFailure(res);
+            throw new Error(`HTTP ${res.status}, waiting ${wait}s. ${throttleDetails(res)}`);
+        }
+        noteFetchSuccess();
+        const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+        const names = followedNamesIn(doc);
+        const landed = res.url ? new URL(res.url, location.href).pathname : '/user/following';
+        if (!names.length && (!FOLLOWING_PATH.test(landed) || doc.querySelector('input[type="password"]'))) return null;
+        let pages = 1;
+        doc.querySelectorAll('.pagination a[href*="page="]').forEach(a => {
+            const m = (a.getAttribute('href') || '').match(/[?&]page=(\d+)/);
+            if (m) pages = Math.max(pages, parseInt(m[1], 10));
+        });
+        return { names, pages };
+    }
+    let followBusy = false;
+    async function refreshFollowing(force) {
+        if (followBusy || slowedDown()) return false;
+        // With many tabs open only one reads the list: the others see its attempt.
+        const stored = { names: [], at: 0, tried: 0, ...gmLoad(FOLLOWING_KEY, {}) };
+        if (stored.at > followState.at) {
+            followState = stored;
+            followSet = new Set(stored.names.map(n => n.toLowerCase()));
+            markFollowing();
+        }
+        const now = Date.now();
+        const every = FOLLOWING_PATH.test(location.pathname) ? FOLLOWING_RETRY_MS : FOLLOWING_EVERY_MS;
+        if (!force && (now - stored.at < every || now - stored.tried < FOLLOWING_RETRY_MS)) return false;
+        followBusy = true;
+        followState.tried = now;
+        gmSave(FOLLOWING_KEY, followState);
+        try {
+            const first = await fetchFollowingPage(1);
+            if (!first) return false; // not logged in: keep what we have
+            let names = first.names;
+            const pages = Math.min(first.pages, FOLLOWING_MAX_PAGES);
+            for (let p = 2; p <= pages; p++) {
+                await new Promise(r => setTimeout(r, FOLLOWING_PAGE_GAP_MS));
+                const next = await fetchFollowingPage(p);
+                if (!next) return false;
+                names = names.concat(next.names);
+            }
+            setFollowing(names, Date.now());
+            return true;
+        } catch (err) {
+            console.warn('[EES] following list:', err);
+            return false;
+        } finally {
+            followBusy = false;
+        }
+    }
+    function setupFollowing() {
+        if (settings.highlightFollowing === false) return;
+        // The Following page itself is the freshest word on the people shown on it.
+        if (FOLLOWING_PATH.test(location.pathname)) {
+            const here = followedNamesIn(document);
+            if (here.length) setFollowing(followState.names.concat(here));
+        }
+        markFollowing();
+        // Follow or unfollow someone: read the list again shortly after.
+        document.addEventListener('click', e => {
+            const t = e.target;
+            if (t && t.closest && t.closest('.user-follow, .user-unfollow'))
+                setTimeout(() => refreshFollowing(true), 2500);
+        }, true);
+        // Wait out a "slow down" first instead of skipping the read for this page.
+        const start = () => {
+            if (slowedDown()) setTimeout(start, slowDownUntil - Date.now() + 1000);
+            else refreshFollowing(false);
+        };
+        setTimeout(start, 2000 + Math.random() * 3000);
     }
     // =========================================================================
     // HISTORY: the albums, profiles and searches you opened, newest first. Kept only in
@@ -1329,6 +1477,7 @@
         .ees-hist-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #eee; font-size: 14px; }
         .ees-hist-s { color: #999; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .ees-hist-s .ees-hist-sent { color: #2ecc71; }
+        .ees-hist-s .ees-hist-fol { color: #00d2d3; }
         .ees-hist-when { color: #777; font-size: 12px; white-space: nowrap; }
         .ees-hist-ic {
             background: none; border: none; color: #999; cursor: pointer; padding: 4px 6px;
@@ -1387,6 +1536,7 @@
                 ? [h.user, countsLabel(h)].filter(Boolean).map(escHtml)
                 : [h.kind === 'search' ? 'Search' : 'Profile'];
             if (h.opens > 1) bits.push(`opened ${h.opens} times`);
+            if (isFollowed(h.kind === 'album' ? h.user : h.kind === 'profile' ? h.title : '')) bits.push('<span class="ees-hist-fol">following</span>');
             if (h.sent) bits.push('<span class="ees-hist-sent">sent to Erome Suite</span>');
             const send = h.kind === 'album'
                 ? `<button class="ees-hist-ic" data-act="send" title="Send to Erome Suite (D)">⬇</button>` : '';
@@ -1722,6 +1872,7 @@
         addBlockButton(albumEl);
         addFavButton(albumEl);
         addPreviewButton(albumEl);
+        markFollowedAlbum(albumEl);
         const link = albumEl.querySelector('a.album-link');
         const key = link ? canonicalAlbumUrl(link.href) : null;
         if (key && viewedAlbums.has(key)) {
@@ -2474,6 +2625,7 @@
         addHistoryButton();
         try { recordHistory(); } catch (err) { console.warn('[EES] history:', err); }
         try { maybeRemindBackup(); } catch (err) { console.warn('[EES] backup reminder:', err); }
+        try { setupFollowing(); } catch (err) { console.warn('[EES] following:', err); }
         fixLazyImages();
         if (getPageType() === 'album') {
             handleAlbumPage();

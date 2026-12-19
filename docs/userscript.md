@@ -43,6 +43,12 @@ own.
 - **Favorites and blocks**: hover an album card and click ☆ to favorite its
   uploader or ✕ to block them (with Undo). Blocked users' albums disappear
   everywhere. The ⚙ button shows how many albums are hidden on the page.
+- **People you follow on Erome**: when you are logged in, albums from
+  uploaders on your [Following](https://www.erome.com/user/following) list
+  get a teal outline and a ✓ before the uploader's name, so they stand out as
+  you scroll. The script reads that list about once a day, and again when you
+  open it or press a Follow button. The ⚙ panel (Users) shows how many it
+  knows, has **Read my Following list again**, and can turn the highlight off.
 - **Scroll position** is remembered when you open an album and come back.
 
 **On album pages**:

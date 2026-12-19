@@ -1,9 +1,11 @@
-// Userscript History (3.9.0) and album media filter (3.9.1): runs the whole script in jsdom on made-up Erome pages.
+// Userscript History (3.9.0), album media filter (3.9.1) and Following highlight (3.11.0): runs the whole script in jsdom on made-up Erome pages.
 // CI: npm install jsdom, then node tests/userscript_history.js userscript/erome-enhancement-suite.user.js
 const { JSDOM } = require('jsdom');
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
-const store = {}; let clip = '';
+const store = {}; let clip = ''; let fetchStub = null; const open = [];
+// Old pages keep their timers and share the storage: close them before a test that waits.
+const closeAll = () => { while (open.length) open.pop().close(); };
 async function page(url, body, head = '') {
   const dom = new JSDOM(`<!doctype html><html><head>${head}</head><body>${body}</body></html>`,
     { url, runScripts: 'outside-only', pretendToBeVisual: true });
@@ -15,10 +17,13 @@ async function page(url, body, head = '') {
   w.matchMedia = () => ({ matches: false, addEventListener() {} });
   w.confirm = () => true;
   w.fetch = async () => ({ ok: false, status: 404, headers: { get: () => null, forEach() {} } });
+  if (fetchStub) w.fetch = fetchStub;
+  w.Math.random = () => 0;
   w.IntersectionObserver = class { observe() {} disconnect() {} };
   w.HTMLMediaElement.prototype.pause = () => {};
   try { w.eval(src); } catch (e) { console.log("EVAL ERROR on", url, e.message, (e.stack||"").split("\n").slice(0,3).join(" | ")); }
   await new Promise(r => setTimeout(r, 60));
+  open.push(w);
   return w;
 }
 let fails = 0; const check = (name, ok, extra) => { console.log((ok ? 'ok   ' : 'FAIL ') + name + (ok ? '' : '  ' + JSON.stringify(extra))); if (!ok) fails++; };
@@ -140,6 +145,92 @@ const run = async () => {
   await new Promise(r => setTimeout(r, 200));
   h = JSON.parse(store.ees_history);
   check('importing a backup restores the history', h.length === 1 && h[0].title === 'beach trip', h);
+  // 3.11.0: uploaders followed on Erome are highlighted. Markup as on www.erome.com/user/following.
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const followRow = n => `<div class="user-list"><div class="col-md-2 user-list-name">
+      <a href="https://www.erome.com/${n}" class="user-list-icon"><span class="default-avatar">${n[0]}</span></a>
+      <a href="https://www.erome.com/${n}" class="ml-10" >${n}</a></div>
+      <div class="col-md-2 text-right"><button data-id="1" class="btn btn-grey user-unfollow user-follow-1">FOLLOWING</button></div></div>`;
+  const followPage = (names, pages) => `<h1>Following</h1>${names.map(followRow).join('')}<ul class="pagination">${
+    Array.from({ length: pages }, (_, i) => `<li class="page-item"><a class="page-link" href="http://www.erome.com/user/following?page=${i + 1}">${i + 1}</a></li>`).join('')}</ul>`;
+  const card = (id, user) => `<div class="album" id="album-${id}"><a class="album-link" href="/a/${id}">x<span class="album-videos">2</span></a>
+      <div class="album-infos"><div><a class="album-title" href="/a/${id}">t</a><span class="album-user" >${user}</span></div></div></div>`;
+  const cards = `<div id="albums">${card('FFFF0001', 'kj5250')}${card('FFFF0002', 'Stranger')}${card('FFFF0003', 'PageTwoUser')}</div>`;
+  const marked = w => Array.from(w.document.querySelectorAll('.album.ees-following .album-user')).map(e => e.textContent).join(',');
+  let asked = [];
+  const answers = pagesOf => async u => {
+    if (!String(u).includes('/user/following')) return { ok: true, status: 200, url: String(u), headers: { get: () => null, forEach() {} }, text: async () => '' };
+    asked.push(String(u));
+    const n = parseInt((String(u).match(/page=(\d+)/) || [0, 1])[1], 10);
+    const html = pagesOf(n);
+    return { ok: true, status: 200, url: html.url || 'https://www.erome.com/user/following?page=' + n,
+      headers: { get: () => null, forEach() {} }, text: async () => html.body || html };
+  };
+  closeAll();
+  store.ees_following = JSON.stringify({ names: ['KJ5250'], at: Date.now(), tried: Date.now() });
+  fetchStub = answers(() => followPage([], 1));
+  w = await page('https://www.erome.com/explore', cards);
+  check('an album from someone you follow is marked, whatever the letter case', marked(w) === 'kj5250', marked(w));
+  await wait(2300);
+  check('a list read today is not read again', asked.length === 0, asked);
+  store.ees_history = JSON.stringify([{ kind: 'album', url: 'https://www.erome.com/a/FFFF0001', title: 'An album', user: 'KJ5250', last: Date.now(), opens: 1 },
+    { kind: 'profile', url: 'https://www.erome.com/Stranger', title: 'Stranger', last: Date.now(), opens: 1 }]);
+  w = await page('https://www.erome.com/a/FFFF0001', '<h1 class="album-title-page">An album</h1><a id="user_name" href="/KJ5250">KJ5250</a>');
+  check('the uploader name on an album page is marked', w.document.getElementById('user_name').classList.contains('ees-following-name'));
+  w.document.getElementById('ees-hist-fab').click();
+  check('History says who you follow', w.document.querySelectorAll('#ees-hist .ees-hist-fol').length === 1, w.document.querySelector('#ees-hist .ees-hist-list').innerHTML);
+  store.ees_history = '[]';
+  store.ees_settings = JSON.stringify({ highlightFollowing: false });
+  w = await page('https://www.erome.com/explore', cards);
+  check('the setting turns the highlight off', marked(w) === '', marked(w));
+  delete store.ees_settings;
+  // Never read: it reads every page of the list, once
+  closeAll();
+  delete store.ees_following; asked = [];
+  fetchStub = answers(n => n === 1 ? followPage(['SisterLover022', 'KJ5250'], 2) : followPage(['PageTwoUser'], 2));
+  w = await page('https://www.erome.com/explore', cards);
+  check('nothing is marked before the list is read', marked(w) === '', marked(w));
+  const w2 = await page('https://www.erome.com/explore', cards); // a second tab opened at the same time
+  await wait(4200);
+  let fol = JSON.parse(store.ees_following);
+  check('the whole Following list is read, page by page', fol.names.join(',') === 'SisterLover022,KJ5250,PageTwoUser' && fol.at > 0, fol);
+  check('only one of two tabs reads it', asked.length === 2 && asked[0].includes('/user/following?page=1') && asked[1].includes('page=2'), asked);
+  check('the cards are marked once it is read', marked(w) === 'kj5250,PageTwoUser', marked(w));
+  // Logged out: Erome answers with the login page, and the list is kept
+  closeAll();
+  store.ees_following = JSON.stringify({ names: ['KJ5250'], at: 1, tried: 1 }); asked = [];
+  fetchStub = answers(() => ({ url: 'https://www.erome.com/user/login', body: '<form><input type="password" name="password"></form>' }));
+  w = await page('https://www.erome.com/explore', cards);
+  await wait(2300);
+  fol = JSON.parse(store.ees_following);
+  check('logged out, the list you had is kept', asked.length === 1 && fol.names.join(',') === 'KJ5250' && marked(w) === 'kj5250', [asked, fol]);
+  // Unfollowed everyone: the page is there but empty
+  closeAll();
+  store.ees_following = JSON.stringify({ names: ['KJ5250'], at: 1, tried: 1 });
+  fetchStub = answers(() => '<h1>Following</h1>');
+  w = await page('https://www.erome.com/explore', cards);
+  await wait(2300);
+  check('following nobody empties the list', JSON.parse(store.ees_following).names.length === 0 && marked(w) === '', store.ees_following);
+  // The Following page itself adds the people it shows, and Unfollow there reads the list again
+  closeAll();
+  store.ees_following = JSON.stringify({ names: ['KJ5250'], at: Date.now(), tried: Date.now() }); asked = [];
+  fetchStub = answers(() => followPage(['Stranger'], 1));
+  w = await page('https://www.erome.com/user/following', followPage(['Stranger', 'kj5250'], 1));
+  fol = JSON.parse(store.ees_following);
+  check('opening the Following page adds the people on it', fol.names.join(',') === 'KJ5250,Stranger', fol);
+  w.document.querySelector('.user-unfollow').click();
+  await wait(2700);
+  check('pressing Unfollow reads the list again', asked.length === 1 && JSON.parse(store.ees_following).names.join(',') === 'Stranger', [asked, store.ees_following]);
+  // The button in the settings panel
+  closeAll();
+  asked = []; fetchStub = answers(() => followPage(['Stranger', 'KJ5250'], 1));
+  w = await page('https://www.erome.com/explore', cards);
+  w.document.getElementById('ees-fab').click();
+  check('the panel says how many you follow', /^1 followed/.test(w.document.getElementById('ees-following-hint').textContent), w.document.getElementById('ees-following-hint').textContent);
+  w.document.getElementById('ees-following-btn').click();
+  await wait(100);
+  check('the panel button reads the list now', asked.length === 1 && marked(w) === 'kj5250,Stranger' && /^2 followed/.test(w.document.getElementById('ees-following-hint').textContent), [asked, marked(w)]);
+  fetchStub = null;
   console.log(fails ? `${fails} FAILED` : 'all passed'); process.exit(fails ? 1 : 0);
 };
 run().catch(e => { console.log('ERROR', e); process.exit(1); });
