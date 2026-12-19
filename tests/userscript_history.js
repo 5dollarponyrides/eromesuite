@@ -155,8 +155,8 @@ const run = async () => {
     Array.from({ length: pages }, (_, i) => `<li class="page-item"><a class="page-link" href="http://www.erome.com/user/following?page=${i + 1}">${i + 1}</a></li>`).join('')}</ul>`;
   const card = (id, user) => `<div class="album" id="album-${id}"><a class="album-link" href="/a/${id}">x<span class="album-videos">2</span></a>
       <div class="album-infos"><div><a class="album-title" href="/a/${id}">t</a><span class="album-user" >${user}</span></div></div></div>`;
-  const cards = `<div id="albums">${card('FFFF0001', 'kj5250')}${card('FFFF0002', 'Stranger')}${card('FFFF0003', 'PageTwoUser')}</div>`;
-  const marked = w => Array.from(w.document.querySelectorAll('.album.ees-following .album-user')).map(e => e.textContent).join(',');
+  const cards = `<div id="albums">${card('FFFF0001', 'kj5250')}${card('FFFF0002', 'Stranger')}${card('FFFF0003', 'PageTwoUser')}${card('FFFF0004', 'Reposter').replace('Reposter</span>', 'Reposter <svg></svg></span><span class="album-user" >KJ5250</span>')}</div>`;
+  const marked = w => Array.from(w.document.querySelectorAll('.album-user.ees-following-name')).map(e => e.textContent).join(',');
   let asked = [];
   const answers = pagesOf => async u => {
     if (!String(u).includes('/user/following')) return { ok: true, status: 200, url: String(u), headers: { get: () => null, forEach() {} }, text: async () => '' };
@@ -170,8 +170,10 @@ const run = async () => {
   store.ees_following = JSON.stringify({ names: ['KJ5250'], at: Date.now(), tried: Date.now() });
   fetchStub = answers(() => followPage([], 1));
   w = await page('https://www.erome.com/explore', cards);
-  check('an album from someone you follow is marked, whatever the letter case', marked(w) === 'kj5250', marked(w));
+  check('an album from someone you follow is marked, whatever the letter case', marked(w) === 'kj5250,KJ5250', marked(w));
   await wait(2300);
+  const rp = w.document.querySelector('#album-FFFF0004');
+  check('on a reposted album only the followed name is marked', rp && Array.from(rp.querySelectorAll('.album-user')).map(e => e.classList.contains('ees-following-name')).join() === 'false,true', rp && rp.outerHTML);
   check('a list read today is not read again', asked.length === 0, asked);
   store.ees_history = JSON.stringify([{ kind: 'album', url: 'https://www.erome.com/a/FFFF0001', title: 'An album', user: 'KJ5250', last: Date.now(), opens: 1 },
     { kind: 'profile', url: 'https://www.erome.com/Stranger', title: 'Stranger', last: Date.now(), opens: 1 }]);
@@ -195,7 +197,7 @@ const run = async () => {
   let fol = JSON.parse(store.ees_following);
   check('the whole Following list is read, page by page', fol.names.join(',') === 'SisterLover022,KJ5250,PageTwoUser' && fol.at > 0, fol);
   check('only one of two tabs reads it', asked.length === 2 && asked[0].includes('/user/following?page=1') && asked[1].includes('page=2'), asked);
-  check('the cards are marked once it is read', marked(w) === 'kj5250,PageTwoUser', marked(w));
+  check('the cards are marked once it is read', marked(w) === 'kj5250,PageTwoUser,KJ5250', marked(w));
   // Logged out: Erome answers with the login page, and the list is kept
   closeAll();
   store.ees_following = JSON.stringify({ names: ['KJ5250'], at: 1, tried: 1 }); asked = [];
@@ -203,7 +205,7 @@ const run = async () => {
   w = await page('https://www.erome.com/explore', cards);
   await wait(2300);
   fol = JSON.parse(store.ees_following);
-  check('logged out, the list you had is kept', asked.length === 1 && fol.names.join(',') === 'KJ5250' && marked(w) === 'kj5250', [asked, fol]);
+  check('logged out, the list you had is kept', asked.length === 1 && fol.names.join(',') === 'KJ5250' && marked(w) === 'kj5250,KJ5250', [asked, fol]);
   // Unfollowed everyone: the page is there but empty
   closeAll();
   store.ees_following = JSON.stringify({ names: ['KJ5250'], at: 1, tried: 1 });
@@ -229,7 +231,7 @@ const run = async () => {
   check('the panel says how many you follow', /^1 followed/.test(w.document.getElementById('ees-following-hint').textContent), w.document.getElementById('ees-following-hint').textContent);
   w.document.getElementById('ees-following-btn').click();
   await wait(100);
-  check('the panel button reads the list now', asked.length === 1 && marked(w) === 'kj5250,Stranger' && /^2 followed/.test(w.document.getElementById('ees-following-hint').textContent), [asked, marked(w)]);
+  check('the panel button reads the list now', asked.length === 1 && marked(w) === 'kj5250,Stranger,KJ5250' && /^2 followed/.test(w.document.getElementById('ees-following-hint').textContent), [asked, marked(w)]);
   fetchStub = null;
   console.log(fails ? `${fails} FAILED` : 'all passed'); process.exit(fails ? 1 : 0);
 };

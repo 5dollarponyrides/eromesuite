@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Erome Enhancement Suite
 // @namespace    https://github.com/5dollarponyrides/eromesuite
-// @version      3.11.0
+// @version      3.11.1
 // @description  Infinite scroll, content filtering, blacklists, favorites, keyboard navigation, sorting, video player enhancements, and more.
 // @author       EES
 // @match        https://www.erome.com/*
@@ -21,7 +21,7 @@
 // ==/UserScript==
 (function () {
     'use strict';
-    const EES_VERSION = '3.11.0'; // single source of truth - header comment must match
+    const EES_VERSION = '3.11.1'; // single source of truth - header comment must match
     // =========================================================================
     // STORAGE (GM storage - persists across sessions/incognito, unlike localStorage)
     // =========================================================================
@@ -353,12 +353,9 @@
         .album.ees-nav-active { outline: 3px solid #6c5ce7; outline-offset: 2px; border-radius: 4px; }
         .album.ees-favorited.ees-nav-active { outline: 3px solid #6c5ce7; }
         /* ---- Uploaders you follow on Erome ---- */
-        .album.ees-following .album-user, a#user_name.ees-following-name {
-            background: #00d2d3; color: #04282a !important; font-weight: 700;
-            padding: 1px 6px; border-radius: 3px;
-        }
-        .album.ees-following .album-user::before, a#user_name.ees-following-name::before { content: '✓ '; }
-        .album.ees-following:not(.ees-favorited):not(.ees-nav-active) { outline: 2px solid #00d2d3b0; outline-offset: -2px; border-radius: 4px; }
+        /* Quiet on purpose: only the name itself changes color and gets a check. */
+        .album-user.ees-following-name, a#user_name.ees-following-name { color: #00d2d3 !important; }
+        .album-user.ees-following-name::before, a#user_name.ees-following-name::before { content: '✓ '; }
         /* ---- Handed to Erome Suite (desktop downloader) ---- */
         /* Top-center: the four corners and bottom-center are already taken. */
         .album.ees-sent::after {
@@ -1254,10 +1251,14 @@
             .map(a => a.textContent.trim()).filter(Boolean);
     }
     function markFollowedAlbum(albumEl) {
-        const on = isFollowed(getAlbumUsername(albumEl));
-        albumEl.classList.toggle('ees-following', on);
-        const u = albumEl.querySelector('.album-user');
-        if (u) { if (on) u.title = 'You follow this uploader'; else u.removeAttribute('title'); }
+        // A reposted album shows two names: each is judged on its own.
+        let any = false;
+        albumEl.querySelectorAll('.album-user').forEach(u => {
+            const on = isFollowed(u.textContent.trim());
+            u.classList.toggle('ees-following-name', on);
+            if (on) { u.title = 'You follow this uploader'; any = true; } else u.removeAttribute('title');
+        });
+        albumEl.classList.toggle('ees-following', any);
     }
     function markFollowing() {
         document.querySelectorAll('.album').forEach(markFollowedAlbum);
