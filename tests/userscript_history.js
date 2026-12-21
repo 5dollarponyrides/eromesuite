@@ -151,11 +151,13 @@ const run = async () => {
       <a href="https://www.erome.com/${n}" class="user-list-icon"><span class="default-avatar">${n[0]}</span></a>
       <a href="https://www.erome.com/${n}" class="ml-10" >${n}</a></div>
       <div class="col-md-2 text-right"><button data-id="1" class="btn btn-grey user-unfollow user-follow-1">FOLLOWING</button></div></div>`;
-  const followPage = (names, pages) => `<h1>Following</h1>${names.map(followRow).join('')}<ul class="pagination">${
+  // Erome's menu when logged in; the script reads the Following list only then.
+  const NAV = '<nav><a href="https://www.erome.com/user/notifications">n</a><a href="https://www.erome.com/user/edit">s</a></nav>';
+  const followPage = (names, pages) => `${NAV}<h1>Following</h1>${names.map(followRow).join('')}<ul class="pagination">${
     Array.from({ length: pages }, (_, i) => `<li class="page-item"><a class="page-link" href="http://www.erome.com/user/following?page=${i + 1}">${i + 1}</a></li>`).join('')}</ul>`;
   const card = (id, user) => `<div class="album" id="album-${id}"><a class="album-link" href="/a/${id}">x<span class="album-videos">2</span></a>
       <div class="album-infos"><div><a class="album-title" href="/a/${id}">t</a><span class="album-user" >${user}</span></div></div></div>`;
-  const cards = `<div id="albums">${card('FFFF0001', 'kj5250')}${card('FFFF0002', 'Stranger')}${card('FFFF0003', 'PageTwoUser')}${card('FFFF0004', 'Reposter').replace('Reposter</span>', 'Reposter <svg></svg></span><span class="album-user" >KJ5250</span>')}</div>`;
+  const cards = `${NAV}<div id="albums">${card('FFFF0001', 'kj5250')}${card('FFFF0002', 'Stranger')}${card('FFFF0003', 'PageTwoUser')}${card('FFFF0004', 'Reposter').replace('Reposter</span>', 'Reposter <svg></svg></span><span class="album-user" >KJ5250</span>')}</div>`;
   const marked = w => Array.from(w.document.querySelectorAll('.album-user.ees-following-name')).map(e => e.textContent).join(',');
   let asked = [];
   const answers = pagesOf => async u => {
@@ -198,14 +200,24 @@ const run = async () => {
   check('the whole Following list is read, page by page', fol.names.join(',') === 'SisterLover022,KJ5250,PageTwoUser' && fol.at > 0, fol);
   check('only one of two tabs reads it', asked.length === 2 && asked[0].includes('/user/following?page=1') && asked[1].includes('page=2'), asked);
   check('the cards are marked once it is read', marked(w) === 'kj5250,PageTwoUser,KJ5250', marked(w));
-  // Logged out: Erome answers with the login page, and the list is kept
+  // Logged out (no Settings or Notifications in the menu): nothing is asked of Erome,
+  // so its login does not land on the Following page, and the list you had is kept
+  closeAll();
+  store.ees_following = JSON.stringify({ names: ['KJ5250'], at: 1, tried: 1 }); asked = [];
+  fetchStub = answers(() => followPage(['Someone'], 1));
+  w = await page('https://www.erome.com/explore', cards.replace(NAV, '<nav><a href="https://www.erome.com/user/login">Login</a></nav>'));
+  await wait(2300);
+  fol = JSON.parse(store.ees_following);
+  check('logged out, the Following page is never asked for', asked.length === 0, asked);
+  check('logged out, the list you had is kept', fol.names.join(',') === 'KJ5250' && marked(w) === 'kj5250,KJ5250', fol);
+  // Logged in by the menu but Erome sends the login page anyway (session ran out): kept too
   closeAll();
   store.ees_following = JSON.stringify({ names: ['KJ5250'], at: 1, tried: 1 }); asked = [];
   fetchStub = answers(() => ({ url: 'https://www.erome.com/user/login', body: '<form><input type="password" name="password"></form>' }));
   w = await page('https://www.erome.com/explore', cards);
   await wait(2300);
   fol = JSON.parse(store.ees_following);
-  check('logged out, the list you had is kept', asked.length === 1 && fol.names.join(',') === 'KJ5250' && marked(w) === 'kj5250,KJ5250', [asked, fol]);
+  check('session ran out, the list you had is kept', asked.length === 1 && fol.names.join(',') === 'KJ5250', [asked, fol]);
   // Unfollowed everyone: the page is there but empty
   closeAll();
   store.ees_following = JSON.stringify({ names: ['KJ5250'], at: 1, tried: 1 });

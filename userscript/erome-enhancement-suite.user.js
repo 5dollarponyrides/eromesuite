@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Erome Enhancement Suite
 // @namespace    https://github.com/5dollarponyrides/eromesuite
-// @version      3.11.1
+// @version      3.11.2
 // @description  Infinite scroll, content filtering, blacklists, favorites, keyboard navigation, sorting, video player enhancements, and more.
 // @author       EES
 // @match        https://www.erome.com/*
@@ -21,7 +21,7 @@
 // ==/UserScript==
 (function () {
     'use strict';
-    const EES_VERSION = '3.11.1'; // single source of truth - header comment must match
+    const EES_VERSION = '3.11.2'; // single source of truth - header comment must match
     // =========================================================================
     // STORAGE (GM storage - persists across sessions/incognito, unlike localStorage)
     // =========================================================================
@@ -1298,6 +1298,12 @@
         });
         return { names, pages };
     }
+    // Only read the list when this page shows you are logged in (Erome's menu has
+    // Settings and Notifications then). A logged-out request for the Following page
+    // makes Erome remember it, and logging in then lands there instead of the home page.
+    function loggedInHere() {
+        return !!document.querySelector('a[href$="/user/edit"], a[href$="/user/notifications"], a[href*="logout"]');
+    }
     let followBusy = false;
     async function refreshFollowing(force) {
         if (followBusy || slowedDown()) return false;
@@ -1308,6 +1314,7 @@
             followSet = new Set(stored.names.map(n => n.toLowerCase()));
             markFollowing();
         }
+        if (!loggedInHere()) return false;
         const now = Date.now();
         const every = FOLLOWING_PATH.test(location.pathname) ? FOLLOWING_RETRY_MS : FOLLOWING_EVERY_MS;
         if (!force && (now - stored.at < every || now - stored.tried < FOLLOWING_RETRY_MS)) return false;
