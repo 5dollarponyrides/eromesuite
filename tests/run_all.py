@@ -55,6 +55,10 @@ TESTS = [
     ("test_58.py", ["plain"], True),
     ("test_59.py", [], True),
     ("test_59.py", ["plain"], True),
+    ("test_60.py", [], False),
+    ("test_61.py", [], False),
+    ("test_62.py", [], True),
+    ("test_62.py", ["plain"], True),
 ]
 SLOW = {"ui_flow.py", "ui_flow2.py", "ui_flow3.py"}
 

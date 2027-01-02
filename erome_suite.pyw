@@ -426,6 +426,8 @@ FILTERED_NAME = "filtered_albums.json"
 TRIMMED_NAME = "trimmed_albums.json"   # album id -> content filter it was completed under,
                                        # for albums the filter left some files out of
 GONE_NAME = "gone_albums.json"   # album id -> the day Erome no longer had the album
+LIKED_NAME = "liked_albums.json"   # the liked list as last read, so a fetch reads only what changed
+LIKED_FULL_DAYS = 7      # read the whole liked list again after this many days
 LEFT_OUT_NAME = "left_out_albums.json"   # album id -> {title, uploader, date}: left out by hand
 RENAME_LOG = "rename_log.csv"
 UNDO_LOG = "undo_log.csv"
@@ -821,6 +823,18 @@ class Store:
                 self.completed.add(album_id)
                 self._append(COMPLETED_NAME, album_id)
 
+    def drop_completed(self, album_id):
+        """It turned out to have files we do not have yet."""
+        with self.lock:
+            if album_id not in self.completed:
+                return
+            self.completed.discard(album_id)
+            f = self._files.pop(COMPLETED_NAME, None)
+            if f is not None:
+                f.close()
+            p = self.dir / COMPLETED_NAME
+            write_text_atomic(p, "".join(l + "\n" for l in read_lines(p) if l != album_id))
+
     def add_failed(self, url):
         with self.lock:
             if url not in self.failed:
@@ -915,20 +929,71 @@ def forget_entries(out_dir, keys=(), album_ids=()):
 
 
 # ================================================================ config
+class ConfigUnreadable(Exception):
+    """The settings file is there but could not be read."""
+
+
+def read_config():
+    """The settings file as a dict, {} when there is none. Raises
+    ConfigUnreadable when it exists but cannot be read, even after a few
+    tries: on Windows another program can hold it for a moment. Whoever
+    changes and saves the settings must not go on with {} then, that would
+    wipe the library folder, the queue, the watchlist and the login."""
+    err = None
+    for attempt in range(6):
+        if attempt:
+            time.sleep(0.1)
+        try:
+            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
+            if isinstance(data, dict):
+                return data
+            err = ValueError("not a settings file")
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as e:
+            err = e
+    raise ConfigUnreadable(str(err))
+
+
 def load_config():
+    """read_config for starting up: an unreadable file is set aside as .bad
+    and the defaults are used."""
     try:
-        data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
+        return read_config()
+    except ConfigUnreadable:
+        try:
+            shutil.copy2(CONFIG_PATH, CONFIG_PATH.with_name(CONFIG_PATH.name + ".bad"))
+        except OSError:
+            pass
         return {}
 
 
 def save_config(cfg):
+    """Returns True when it was written."""
+    for attempt in range(6):
+        if attempt:
+            time.sleep(0.1)
+        try:
+            CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+            write_json_atomic(CONFIG_PATH, cfg)
+            return True
+        except OSError:
+            continue
+        except Exception:
+            return False
+    return False
+
+
+def change_config(change):
+    """Read the settings, let change(cfg) alter them, save. Nothing is saved
+    when they cannot be read. Returns the settings, or None."""
     try:
-        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        write_json_atomic(CONFIG_PATH, cfg)
-    except Exception:
-        pass
+        cfg = read_config()
+    except ConfigUnreadable:
+        return None
+    change(cfg)
+    save_config(cfg)
+    return cfg
 
 
 def donate_link():
@@ -1336,8 +1401,9 @@ def check_login(session):
     return False, "no albums visible (session likely expired, or the list is empty)"
 
 
-def fetch_listing_albums(session, listing_base, log, stop_event, login_hint=False):
-    """Paginate any album listing (liked page, profile page) via ?page=N.
+def fetch_listing_albums(session, listing_base, log, stop_event, problems=None):
+    """Paginate a profile's album listing via ?page=N. When a page could not
+    be read the reason is added to problems (a list).
     Never raises: a network error ends the listing and returns what it has."""
     found, page = [], 1
     seen = set()
@@ -1349,10 +1415,14 @@ def fetch_listing_albums(session, listing_base, log, stop_event, login_hint=Fals
             r = session.get(url, timeout=30)
         except Exception as e:
             log(f"Request failed on page {page}: {e}")
+            if problems is not None:
+                problems.append(str(e))
             break
         if r.status_code != 200:
             log(f"HTTP {r.status_code} on {url}, stopping."
                 + (f" [{throttle_details(r)}]" if r.status_code in (429, 503) else ""))
+            if problems is not None:
+                problems.append(f"HTTP {r.status_code}")
             break
         soup = BeautifulSoup(r.text, "html.parser")
         links = [urljoin(BASE, a["href"]) for a in soup.select("a.album-link[href]")]
@@ -1360,12 +1430,8 @@ def fetch_listing_albums(session, listing_base, log, stop_event, login_hint=Fals
         new = [u for u in links if u not in seen]
         if not new:
             if page == 1:
-                if login_hint:
-                    log("No albums on page 1. You are probably not logged in. "
-                        "See Settings > Login.")
-                else:
-                    log("No albums found: wrong username, empty profile, "
-                        "or the site layout changed.")
+                log("No albums found: wrong username, empty profile, "
+                    "or the site layout changed.")
             break
         seen.update(new)
         found.extend(new)
@@ -1375,6 +1441,147 @@ def fetch_listing_albums(session, listing_base, log, stop_event, login_hint=Fals
         if stop_event.wait(PAGE_DELAY):
             break
     return found
+
+
+class ListingError(Exception):
+    """A listing page could not be read."""
+
+
+def read_listing_page(session, listing_base, page):
+    """(album ids on one listing page, highest page number it links to).
+    Raises ListingError when the page does not load or is another page (a
+    visitor who is not logged in gets sent elsewhere)."""
+    url = f"{listing_base}{'&' if '?' in listing_base else '?'}page={page}"
+    try:
+        r = session.get(url, timeout=30)
+    except Exception as e:
+        raise ListingError(f"Request failed on page {page}: {e}") from e
+    if r.status_code != 200:
+        raise ListingError(f"HTTP {r.status_code} on {url}, stopping."
+                           + (f" [{throttle_details(r)}]" if r.status_code in (429, 503) else ""))
+    if r.history and (urlparse(r.url).path.rstrip("/")
+                      != urlparse(r.history[0].url).path.rstrip("/")):
+        raise ListingError("Erome sent us to another page. You are probably not logged in. "
+                           "See Settings > Login.")
+    soup = BeautifulSoup(r.text, "html.parser")
+    ids = [album_id_of(urljoin(BASE, a["href"])) for a in soup.select("a.album-link[href]")]
+    last = page
+    for a in soup.select(".pagination a[href*='page=']"):
+        m = re.search(r"[?&]page=(\d+)", a["href"])
+        if m:
+            last = max(last, int(m.group(1)))
+    return list(dict.fromkeys(i for i in ids if i)), last
+
+
+def read_liked(root):
+    """The liked list as last read: {ids, total, per, full_at}, or {}."""
+    data = load_info(Path(root) / LIKED_NAME)
+    try:
+        if not isinstance(data.get("ids"), list):
+            return {}
+        return {"ids": [i for i in data["ids"] if isinstance(i, str) and i],
+                "total": int(data["total"]), "per": int(data["per"]),
+                "full_at": float(data["full_at"])}
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return {}
+
+
+def fetch_liked_albums(session, root, log, stop_event, full=False, problems=None):
+    """Album links on the liked list. The list is remembered in the library
+    folder (root, or None for no memory), so usually only its first and last
+    page are read: together they tell how long the list is now, and the fetch
+    is finished as soon as the new albums seen account for the growth. That
+    holds whichever end Erome adds new likes to. When the numbers do not add
+    up (albums unliked, or added in the middle), on `full`, and once in
+    LIKED_FULL_DAYS, the whole list is read. Albums remembered from earlier
+    are returned as well: some may still be waiting to be downloaded.
+    Never raises: an error ends the fetch and returns what it has."""
+    base = f"{BASE}/user/liked"
+    old = read_liked(root) if root else {}
+    known = set(old.get("ids") or ())
+    pages, last = {}, 1      # page number -> its album ids
+    has_links = False        # the pages link to each other, so the last one is known
+
+    def read(n):
+        nonlocal last, has_links
+        if n in pages:
+            return pages[n]
+        if pages and stop_event.wait(PAGE_DELAY):
+            raise ListingError("Stopped.")
+        log(f"Fetching page {n}...")
+        pages[n], linked = read_listing_page(session, base, n)
+        has_links = has_links or linked > n
+        last = max(last, linked)
+        return pages[n]
+
+    def seen():
+        return list(dict.fromkeys(i for n in sorted(pages) for i in pages[n]))
+
+    def per():
+        return max([old.get("per") or 0, *(len(ids) for ids in pages.values())])
+
+    def total():
+        """How long the list is, going by the last page."""
+        return (last - 1) * per() + len(pages[last])
+
+    def fresh():
+        return [i for i in seen() if i not in known]
+
+    def links(ids):
+        return [album_url_for(i) for i in dict.fromkeys(ids)]
+
+    def save(ids, full_at):
+        if not root:
+            return
+        try:
+            write_json_atomic(Path(root) / LIKED_NAME, {
+                "ids": ids, "total": total(), "per": per(), "full_at": full_at})
+        except OSError:
+            pass      # not remembered: the next fetch reads the whole list
+
+    try:
+        if stop_event.is_set():
+            return []
+        if not read(1):
+            log("No albums on page 1. You are probably not logged in. See Settings > Login.")
+            return []
+        quick = bool(known) and not full and 0 <= time.time() - old["full_at"] \
+            < LIKED_FULL_DAYS * 86400
+        if quick:
+            while last not in pages:       # a last page may itself link further on
+                read(last)
+            settled = lambda: total() - old["total"] == len(fresh())   # noqa: E731
+            # follow the new albums inward from whichever end has them
+            for start, step in ((1, 1), (last, -1)):
+                n = start
+                while not settled() and 1 <= n <= last and any(
+                        i not in known for i in read(n)):
+                    n += step
+            if settled():
+                new = fresh()
+                log(f"  {len(new)} new since last time (read {len(pages)} of {last} pages)")
+                ids = new + old["ids"]
+                save(ids, old["full_at"])
+                return links(ids)
+            log("  The list changed in other ways too, reading all of it.")
+        for n in range(1, MAX_LISTING_PAGES + 1):
+            if n not in pages:
+                before = set(seen())
+                if not set(read(n)) - before and n >= last:
+                    del pages[n]       # past the end
+                    break
+            if has_links and n >= last:
+                break
+        last = max(pages)
+        ids = seen()
+        log(f"  {len(ids)} albums on {last} page(s)")
+        save(ids, time.time())
+        return links(ids)
+    except ListingError as e:
+        log(str(e))
+        if problems is not None and not stop_event.is_set():
+            problems.append(str(e))
+        return links(fresh() + (old.get("ids") or [])) if seen() else []
 
 
 # album id -> the picture Erome shows for it. parse_album fills it, the worker
@@ -1560,7 +1767,7 @@ def part_path(dest, url):
 
 def clean_parts(dest):
     """Remove leftover partials for a file that has now fully arrived."""
-    pattern = str(dest.with_name(glob.escape(dest.name) + ".*.part"))
+    pattern = glob.escape(str(dest)) + ".*.part"
     for p in glob.glob(pattern):
         try:
             os.unlink(p)
@@ -1670,6 +1877,7 @@ def download_candidates(session, candidates, dest, ctl, progress_cb, log,
     Returns (url that succeeded, bytes transferred)."""
     cands = candidates if isinstance(candidates, list) else [candidates]
     last_err = None
+    passing = None       # an error that says nothing about whether the file exists
     for ci, url in enumerate(cands):
         is_last_candidate = ci == len(cands) - 1
         attempt = 0
@@ -1725,6 +1933,11 @@ def download_candidates(session, candidates, dest, ctl, progress_cb, log,
                 log(f"  attempt {attempt + 1} failed: {e}", "warn")
                 attempt += 1
                 backoff_due = True
+                passing = e
+    # A missing fallback does not make the file dead when the better rendition
+    # only failed to answer: it may well be there next time.
+    if passing is not None and isinstance(last_err, DeadFile):
+        raise passing
     raise last_err
 
 
@@ -1868,11 +2081,29 @@ def write_rename_log(log_path, rows, stranded, stamp, log):
 
 
 def apply_renames(plans, root, log, log_name=RENAME_LOG, touch_info=True,
-                  stamp=None, verbose=True):
-    """Two-phase rename so in-set collisions (a source already holding a
-    target name) can't clobber anything. Returns (done_rows, skipped)."""
-    root = Path(root)
+                  stamp=None, verbose=True, stop=None):
+    """Rename one folder at a time, each finished with its info.json and log
+    rows before the next begins, so an interruption costs at most one
+    folder's log. Returns (done_rows, skipped)."""
     stamp = stamp or now_stamp(ms=True)
+    folders = {}
+    for src, tgt in plans:
+        folders.setdefault(src.parent, []).append((src, tgt))
+    rows, skipped = [], 0
+    for plan in folders.values():
+        if stop is not None and stop.is_set():
+            log("Stopped. The folders not reached yet are unchanged.", "warn")
+            break
+        done, sk = _rename_folder(plan, root, log, log_name, touch_info, stamp, verbose)
+        rows += done
+        skipped += sk
+    return rows, skipped
+
+
+def _rename_folder(plans, root, log, log_name, touch_info, stamp, verbose):
+    """Two-phase rename so in-set collisions (a source already holding a
+    target name) can't clobber anything."""
+    root = Path(root)
     done, skipped, stranded = [], 0, []
 
     # Path hashing is case-insensitive on Windows, so this set matches a target
@@ -1887,9 +2118,15 @@ def apply_renames(plans, root, log, log_name=RENAME_LOG, touch_info=True,
             log(f"SKIP (target exists): {src.name} -> {tgt}", "warn")
             skipped += 1
             continue
-        tmp = src.parent / f"{TEMP_PREFIX}{stamp}_{len(temped)}{TEMP_SUFFIX}"
+        # the scratch name carries the real one, in case we never get to phase 2
+        short = f"{TEMP_PREFIX}{stamp}_{len(temped)}"
+        tmp = src.parent / f"{short}_{src.name}{TEMP_SUFFIX}"
         try:
-            src.rename(tmp)
+            try:
+                src.rename(tmp)
+            except OSError:      # too long a name or path, perhaps
+                tmp = src.parent / f"{short}{TEMP_SUFFIX}"
+                src.rename(tmp)
             temped.append((tmp, final, src.name))
         except OSError as e:
             log(f"SKIP (locked?): {src.name}: {e}", "warn")
@@ -1899,6 +2136,8 @@ def apply_renames(plans, root, log, log_name=RENAME_LOG, touch_info=True,
     # would strand scratch files AND skip the CSV write, leaving no paper trail.
     for tmp, final, old_name in temped:
         try:
+            if final.exists():   # its old holder stayed put; only Windows would refuse
+                raise FileExistsError(f"{final.name} exists")
             tmp.rename(final)
         except OSError as e:
             skipped += 1
@@ -2006,7 +2245,7 @@ def drop_log_rows(root, undone_keys):
         pass
 
 
-def undo_batch(root, rows, log, verbose=True):
+def undo_batch(root, rows, log, verbose=True, stop=None):
     """Reverse one batch and trim the rows that actually got reversed.
 
     Rows whose renamed file has since been deleted can never be reversed. If
@@ -2018,7 +2257,7 @@ def undo_batch(root, rows, log, verbose=True):
     done, skipped = [], 0
     if plan:
         done, skipped = apply_renames(plan, root, log, log_name=UNDO_LOG,
-                                      touch_info=True, verbose=verbose)
+                                      touch_info=True, verbose=verbose, stop=stop)
     # done rows are (folder, current_name, restored_name); match them back to
     # the log rows so a partially-applied batch only trims what it reversed.
     reversed_pairs = set(done)
@@ -2695,25 +2934,26 @@ def find_duplicates(root, exts, progress=None, stop=None):
     return groups
 
 
-def mark_duplicate(path, keeper_rel):
+def mark_duplicate(path, keeper_rel, root=None):
     """Note in the album's info.json that this file was deduplicated, so the
     Library does not report it as missing and Repair does not fetch it back."""
-    info = path.parent / "info.json"
-    data = load_info(info)
-    files = data.get("files")
-    if not isinstance(files, list):
-        return
-    for e in files:
-        if isinstance(e, dict) and e.get("name") == path.name:
-            if keeper_rel is None:
-                e.pop("duplicate_of", None)
-            else:
-                e["duplicate_of"] = keeper_rel
-            try:
-                write_json_atomic(info, data)
-            except OSError:
-                pass
-            return
+    infos = [path.parent / "info.json"]
+    if root is not None and path.parent == Path(root):    # flat layout
+        infos = sorted((Path(root) / "_info").glob("*.json"))
+    for info in infos:
+        data = load_info(info)
+        files = data.get("files")
+        for e in files if isinstance(files, list) else ():
+            if isinstance(e, dict) and e.get("name") == path.name:
+                if keeper_rel is None:
+                    e.pop("duplicate_of", None)
+                else:
+                    e["duplicate_of"] = keeper_rel
+                try:
+                    write_json_atomic(info, data)
+                except OSError:
+                    pass
+                return
 
 
 def move_duplicates(root, groups, log, stop=None):
@@ -2752,7 +2992,7 @@ def move_duplicates(root, groups, log, stop=None):
                 keeper_rel = str(keeper.relative_to(root))
             except ValueError:
                 keeper_rel = str(keeper)
-            mark_duplicate(p, keeper_rel)
+            mark_duplicate(p, keeper_rel, root)
             rows.append([str(rel), str(target.relative_to(root)), keeper_rel, stamp])
             moved += 1
             freed += size
@@ -2794,7 +3034,7 @@ def restore_duplicates(root, log):
                 continue
             original.parent.mkdir(parents=True, exist_ok=True)
             moved_to.rename(original)
-            mark_duplicate(original, None)
+            mark_duplicate(original, None, root)
             restored += 1
         except OSError as e:
             log(f"Could not restore {r[0]}: {e}", "warn")
@@ -3172,6 +3412,11 @@ class Worker(threading.Thread):
                 except InterruptedError:
                     self.album(album_url, "stopped", "stopped, will resume from here")
                     raise
+                except Exception as e:      # one album must not end the whole run
+                    touched = 1
+                    self.stats["albums_failed"] += 1
+                    self.album(album_url, "failed", f"unexpected error: {e}")
+                    self.log(f"[{album_url}] unexpected error: {e!r}", "error")
                 self.q.put(("overall", self.index, self.total))
                 self.q.put(("stats", dict(self.stats)))
                 with self.lock:
@@ -3340,6 +3585,23 @@ class Worker(threading.Thread):
         # an index shift could put a DIFFERENT file at that path, so there the
         # archive is the only trusted skip signal.
         trust_exists = "{file}" in o["path_template"]
+        saved_as = {}     # CDN name -> Path picked for it, when that is not trusted
+
+        def own_dest(dest, src_name):
+            """A path no other file has: with {n}-based names a file added to
+            the album shifts the numbers, and the path may be taken."""
+            with self.lock:
+                taken = {*saved_as.values(),
+                         *(album_parent / v for k, v in disk_names.items() if k != src_name)}
+                free, i = dest, 2
+                while free in taken or free.exists():
+                    free = dest.with_name(f"{dest.stem}_{i}{dest.suffix}")
+                    i += 1
+                saved_as[src_name] = free
+            return free
+
+        def missing_files():
+            return any(not store.has(media_url_key(c[0])) for c, _d in media)
 
         def process_file(cands, n):
             """Download one item (best-first candidate list). Thread-safe."""
@@ -3352,13 +3614,17 @@ class Worker(threading.Thread):
             src_name = _basename(primary)
             fname = sanitize_filename(src_name, 120)
             dest = dest_for(primary, n)
-            dest.parent.mkdir(parents=True, exist_ok=True)
+            have = not trust_exists and recorded_on_disk(album_parent, src_name, disk_names)
+            if not trust_exists and not have:
+                dest = own_dest(dest, src_name)
             with self.lock:
                 pos = sum(counts.values()) + 1
             self.album(album_url, "active", f"{pos}/{total_n}: {dest.name}")
             used_network = True
             try:
-                if trust_exists and file_is_present(dest, album_parent, src_name, disk_names):
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if have or (trust_exists and file_is_present(
+                        dest, album_parent, src_name, disk_names)):
                     used_network = False   # already on disk under this or a renamed name
                     with self.lock:
                         counts["had"] += 1
@@ -3420,12 +3686,17 @@ class Worker(threading.Thread):
                     except InterruptedError:
                         stopped = True
                     except Exception as e:   # a bug in one file must not kill the run
+                        with self.lock:
+                            counts["failed"] += 1
+                            self.stats["failed"] += 1
                         self.log(f"  unexpected error: {e!r}", "error")
                     if self.ctl.stop.is_set():
                         stopped = True
                     if stopped:
                         for f in futures:
                             f.cancel()
+        if album_id in store.completed and missing_files():
+            store.drop_completed(album_id)    # or the next run would skip it
         if stopped or self.ctl.stop.is_set():
             raise InterruptedError
 
@@ -3439,8 +3710,12 @@ class Worker(threading.Thread):
                 # name would erase the only link between the archive key and
                 # the file on disk.
                 kept = recorded_on_disk(album_parent, src_name, disk_names)
+                name = kept or dest_for(c[0], idx).name
+                if not kept and not trust_exists:
+                    name = (saved_as[src_name].name if src_name in saved_as
+                            else disk_names.get(src_name) or name)
                 entry = {
-                    "name": kept or dest_for(c[0], idx).name,
+                    "name": name,
                     "source_name": src_name,
                     "source_url": c[0],
                     "duration_sec": d,
@@ -3452,6 +3727,15 @@ class Worker(threading.Thread):
             for entry in entries:
                 if entry["source_name"] in prior_dupes:
                     entry["duplicate_of"] = prior_dupes[entry["source_name"]]
+            # Files an earlier read got that are not in this one (the filter
+            # changed, or the uploader took them down): keep what is known
+            # about them, or a renamed file would look missing later.
+            listed = {e["source_name"] for e in entries}
+            for e in prior_info.get("files") or []:
+                if isinstance(e, dict) and e.get("source_name") not in listed and (
+                        e.get("duplicate_of") or recorded_on_disk(
+                            album_parent, e.get("source_name"), disk_names)):
+                    entries.append(e)
             info = {
                 "source_url": album_url,
                 "album_id": album_id,
@@ -3546,9 +3830,15 @@ class ListingJob(threading.Thread):
                 label = "your liked albums" if s["kind"] == "liked" else f"profile '{s['name']}'"
                 self.log(f"Fetching {label}...")
                 self.q.put(("listing_status", f"Fetching {label}"))
-                albums = fetch_listing_albums(
-                    session, s["url"], lambda m: self.log(m, "dim"), self.stop,
-                    login_hint=(s["kind"] == "liked"))
+                dim, problems = (lambda m: self.log(m, "dim")), []
+                if s["kind"] == "liked":
+                    albums = fetch_liked_albums(session, s.get("root"), dim, self.stop,
+                                                full=bool(s.get("full")), problems=problems)
+                else:
+                    albums = fetch_listing_albums(session, s["url"], dim, self.stop,
+                                                  problems=problems)
+                if problems:
+                    s = dict(s, problem=problems[0])
                 if s["kind"] == "liked" and not albums and not self.stop.is_set():
                     # empty because nothing is liked, or because we are logged out?
                     s = dict(s, logged_in=session_logged_in(session))
@@ -3562,9 +3852,9 @@ class ListingJob(threading.Thread):
 def send_ntfy(url, title, message):
     """Push a notification to an ntfy topic. Best effort, never raises."""
     try:
-        requests.post(url, data=message.encode("utf-8"),
-                      headers={"Title": title, "Tags": "inbox_tray"}, timeout=10)
-        return True
+        r = requests.post(url, data=message.encode("utf-8"),
+                          headers={"Title": title, "Tags": "inbox_tray"}, timeout=10)
+        return r.status_code < 400
     except Exception:
         return False
 
@@ -3875,6 +4165,31 @@ def pid_alive(pid):
         return False
 
 
+def pid_started(pid):
+    """When the process with this id started (seconds since 1970), or None."""
+    try:
+        if sys.platform.startswith("win"):
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.WinDLL("kernel32")
+            k32.OpenProcess.restype = wintypes.HANDLE
+            handle = k32.OpenProcess(0x1000, False, pid)
+            if not handle:
+                return None
+            made, *rest = [wintypes.FILETIME() for _ in range(4)]
+            ok = k32.GetProcessTimes(wintypes.HANDLE(handle), ctypes.byref(made),
+                                     *(ctypes.byref(t) for t in rest))
+            k32.CloseHandle(wintypes.HANDLE(handle))
+            ticks = (made.dwHighDateTime << 32) + made.dwLowDateTime
+            return ticks / 1e7 - 11644473600 if ok else None
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        ticks = int(stat.rsplit(")", 1)[1].split()[19])
+        boot = re.search(r"^btime (\d+)", Path("/proc/stat").read_text(), re.M)
+        return int(boot.group(1)) + ticks / os.sysconf("SC_CLK_TCK")
+    except Exception:
+        return None
+
+
 def foreign_run(out_dir):
     """PID of ANOTHER live process that is downloading into this library
     (the window, or a scheduled run), else None."""
@@ -3883,7 +4198,17 @@ def foreign_run(out_dir):
         pid = int(lines[0])
     except (IndexError, ValueError):
         return None
-    return pid if pid != os.getpid() and pid_alive(pid) else None
+    if pid == os.getpid() or not pid_alive(pid):
+        return None
+    # Left behind by a crash or shutdown, and its number now belongs to a
+    # program that started later than the lock was written?
+    started = pid_started(pid)
+    try:
+        if started and started > (Path(out_dir) / LOCK_NAME).stat().st_mtime + 60:
+            return None
+    except OSError:
+        pass
+    return pid
 
 
 class RunLock:
@@ -4023,6 +4348,8 @@ def login_state(r):
     not enough: a visitor who is bounced from the liked list to the home page
     sees no password box either, and treating that as a login is what made the
     login window close by itself."""
+    if r.status_code in (408, 429) or r.status_code >= 500:
+        return None, f"HTTP {r.status_code}"      # says nothing about the login
     if r.status_code != 200:
         return False, f"HTTP {r.status_code}"
     path = urlparse(r.url).path.rstrip("/")
@@ -4036,26 +4363,28 @@ def login_state(r):
         return False, "the page shows a login form"
     if soup.select_one("a[href*='logout'], form[action*='logout']"):
         return True, "logout link present"
-    if soup.select_one("a.album-link[href]"):
-        return True, "liked albums visible"
     if not path.endswith("/user/liked"):
         return False, f"Erome sent us to {path or '/'} instead of the liked list"
+    if soup.select_one("a.album-link[href]"):
+        return True, "liked albums visible"
     if soup.select_one("a[href*='/login'], a[href*='/register']"):
         return False, "the page offers a login link"
     return True, "the liked list opened (it is empty)"
 
 
 def check_session(session):
-    """(logged_in, reason) for a session, asking Erome's liked list."""
+    """(logged_in, reason) for a session, asking Erome's liked list.
+    logged_in is None when Erome did not give an answer."""
     try:
         r = session.get(f"{BASE}/user/liked", timeout=20)
     except Exception as e:
-        return False, f"request failed: {e}"
+        return None, f"request failed: {e}"
     return login_state(r)
 
 
 def session_logged_in(session):
-    """True only when Erome shows clear signs that this session is logged in."""
+    """True only when Erome shows clear signs that this session is logged in,
+    None when it could not be asked."""
     return check_session(session)[0]
 
 
@@ -4591,7 +4920,10 @@ def headless_run(no_liked=False, no_watchlist=False, no_queue=False):
     the saved queue, new albums from your liked list, new albums from the
     watchlist. Meant for Windows Task Scheduler. Returns a process exit code."""
     install_crash_hooks()
-    cfg = load_config()
+    try:
+        cfg = read_config()
+    except ConfigUnreadable:
+        return 2
     set_user_agent(cfg.get("cookie_user_agent"))
     set_proxy(cfg.get("proxy"))
     out = (cfg.get("out_dir") or "").strip()
@@ -4634,16 +4966,16 @@ def headless_run(no_liked=False, no_watchlist=False, no_queue=False):
     if not no_liked:
         cookie = cfg.get("saved_cookie", "")
         session = make_session(True, cookie, cfg.get("browser", "firefox"), log=dim)
-        found = fetch_listing_albums(session, f"{BASE}/user/liked", dim, stop, login_hint=True)
-        if not found and not session_logged_in(session):
+        found = fetch_liked_albums(session, out_dir, dim, stop)
+        state = True if found else session_logged_in(session)
+        if state is None:
+            log("Liked list skipped: Erome did not answer. The next run tries again.", "warn")
+        elif not state:
             new_cookie = auto_login(cfg.get("login_user", ""), cfg.get("login_secret", ""), log)
             if new_cookie:
-                cfg = load_config()            # the window may have saved since we read it
-                cfg["saved_cookie"] = new_cookie
-                save_config(cfg)
+                change_config(lambda c: c.update(saved_cookie=new_cookie))
                 session = make_session(False, new_cookie, log=dim)
-                found = fetch_listing_albums(session, f"{BASE}/user/liked", dim, stop,
-                                             login_hint=True)
+                found = fetch_liked_albums(session, out_dir, dim, stop)
             else:
                 problems.append("Erome login has expired, open the app and log in")
                 log("Liked list skipped: not logged in.", "warn")
@@ -4659,21 +4991,21 @@ def headless_run(no_liked=False, no_watchlist=False, no_queue=False):
         stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
         results = {}
         for name in sorted(watch, key=str.lower):
-            found = fetch_listing_albums(session, f"{BASE}/{name}", dim, stop)
+            unread = []
+            found = fetch_listing_albums(session, f"{BASE}/{name}", dim, stop, unread)
             if found:
                 new = fresh(found)
                 urls += new
-                results[name] = {"known": len(found), "new": len(new), "checked": stamp}
+                if not unread:
+                    results[name] = {"known": len(found), "new": len(new), "checked": stamp}
                 log(f"Profile '{name}': {len(found)} found, {len(new)} not downloaded "
                     f"yet{left_note(found)}.")
         if results:
-            cfg = load_config()
-            wl = cfg.get("watchlist") or {}
-            for name, info in results.items():
-                if name in wl:
-                    wl[name].update(info)
-            cfg["watchlist"] = wl
-            save_config(cfg)
+            def note_results(c):
+                for name, info in results.items():
+                    if name in (c.get("watchlist") or {}):
+                        c["watchlist"][name].update(info)
+            change_config(note_results)
 
     # Watched albums: looked at again every run, for files added since.
     watched = cfg.get("watched_albums") or {}
@@ -4682,14 +5014,14 @@ def headless_run(no_liked=False, no_watchlist=False, no_queue=False):
         days = int(cfg.get("album_watch_days") or 0)
         expired = set(expired_watched(watched, days))
         if expired:
-            cfg = load_config()
-            wa = cfg.get("watched_albums") or {}
             for aid in expired:
-                log(f"Stopped watching '{watched_label(aid, wa.get(aid))}': no new files "
+                log(f"Stopped watching '{watched_label(aid, watched.get(aid))}': no new files "
                     f"for {days} days.")
-                wa.pop(aid, None)
-            cfg["watched_albums"] = wa
-            save_config(cfg)
+
+            def drop_expired(c):
+                for aid in expired:
+                    (c.get("watched_albums") or {}).pop(aid, None)
+            change_config(drop_expired)
         watched_ids = set(watched) - expired
         urls += [album_url_for(aid) for aid in sorted(watched_ids)]
         if watched_ids:
@@ -4752,26 +5084,22 @@ def headless_run(no_liked=False, no_watchlist=False, no_queue=False):
     log(f"{head}: {summary}.", "warn" if stats.get("failed") else "info")
 
     # albums that finished no longer belong in the saved queue
-    cfg = load_config()
-    kept = [item for item in (cfg.get("queue") or [])
-            if not (isinstance(item, (list, tuple)) and item
-                    and album_url_for(album_id_of(item[0]) or "") in done_urls)]
-    if len(kept) != len(cfg.get("queue") or []):
-        cfg["queue"] = kept
-        save_config(cfg)
+    def drop_finished(c):
+        c["queue"] = [item for item in (c.get("queue") or [])
+                      if not (isinstance(item, (list, tuple)) and item
+                              and album_url_for(album_id_of(item[0]) or "") in done_urls)]
+    change_config(drop_finished)
 
     news = []
     if checked:
-        cfg = load_config()
-        wa = cfg.get("watched_albums") or {}
-        stamp = watch_stamp()
-        for aid, (state, text, extra) in checked.items():
-            if aid in wa:
-                n = record_album_check(wa[aid], state, text, extra, stamp)
-                if n:
-                    news.append(f"{watched_label(aid, wa[aid])} ({n})")
-        cfg["watched_albums"] = wa
-        save_config(cfg)
+        def note_checks(c):
+            wa, stamp = c.get("watched_albums") or {}, watch_stamp()
+            for aid, (state, text, extra) in checked.items():
+                if aid in wa:
+                    n = record_album_check(wa[aid], state, text, extra, stamp)
+                    if n:
+                        news.append(f"{watched_label(aid, wa[aid])} ({n})")
+        change_config(note_checks)
         if news:
             log("New files in watched albums: " + ", ".join(news) + ".")
 
@@ -4809,7 +5137,10 @@ def rename_old_task():
     Checked once; the old task keeps working if anything here fails."""
     if not sys.platform.startswith("win"):
         return
-    cfg = load_config()
+    try:
+        cfg = read_config()
+    except ConfigUnreadable:
+        return
     if cfg.get("task_renamed"):
         return
     code, _out = schtasks("/Query", "/TN", OLD_TASK_NAME)
@@ -4823,8 +5154,7 @@ def rename_old_task():
         schtasks("/Delete", "/F", "/TN", OLD_TASK_NAME)
     elif code == 0:
         return   # no saved time to copy: leave it, the user can remake it
-    cfg["task_renamed"] = True
-    save_config(cfg)
+    change_config(lambda c: c.update(task_renamed=True))
 
 
 def schtasks(*args):
@@ -5090,6 +5420,7 @@ class LibraryGrid(ttk.Frame):
     # ---- data
     def set_albums(self, albums):
         self.albums = albums
+        self.anchor = None      # a position in the old list
         self.epoch += 1
         self.pending.clear()
         self.stop_preview(redraw=False)
@@ -5278,9 +5609,9 @@ class LibraryGrid(ttk.Frame):
         if epoch == self.epoch and self.winfo_ismapped():
             self.redraw()
 
-    def forget_thumbnails(self):
-        self.thumb_of.clear()
-        self.photos.clear()
+    def retry_thumbnails(self):
+        """Covers that could not be made get another chance (offline, busy)."""
+        self.thumb_of = {k: v for k, v in self.thumb_of.items() if v}
 
     def close(self):
         self.stop_preview(redraw=False)
@@ -5476,6 +5807,7 @@ class App:
               and saved[0] in ("title", "uploader", "files", "size", "date", "status",
                                "gone"))
         self.lib_sort = (saved[0], saved[1]) if ok else ("date", True)
+        self._lib_stale = False     # files changed since lib_albums was read
         self.lib_loading = False
         self.lib_uploader = None        # Library shows only this uploader's albums
         self.cover_preview = bool(self.cfg.get("cover_preview", True))   # Covers: cycle on hover
@@ -5886,8 +6218,9 @@ class App:
         self._btn(row, "Paste and add", self.paste_add, "ghost").pack(side="left", padx=6)
         self.liked_btn = self._btn(row, "My liked albums", self.fetch_liked, "info")
         self.liked_btn.pack(side="left")
-        Tip(self.liked_btn, "Fetch every album you have liked on Erome and queue the "
-                            "ones you have not downloaded yet. Needs a login.")
+        Tip(self.liked_btn, "Queue the albums you have liked on Erome and not downloaded "
+                            "yet. Only reads what changed since last time; turn on "
+                            "Re-scan to read the whole list. Needs a login.")
         self.fetch_status = _s(ttk.Label(row, text=""), "Muted.TLabel")
         self.fetch_status.pack(side="left", padx=10)
         clip = self._check(row, "Watch clipboard", self.clip_var)
@@ -6825,8 +7158,11 @@ class App:
         mtime = self._cfg_mtime()
         if mtime is None or mtime == self._cfg_seen:
             return
+        try:
+            disk = read_config()
+        except ConfigUnreadable:
+            return       # not an empty queue: try again on the next tick
         self._cfg_seen = mtime
-        disk = load_config()
         base = self.cfg    # what this window last read or wrote
 
         # Session: take the renewed one, unless a different cookie was typed here.
@@ -6945,8 +7281,17 @@ class App:
             return False
         return True
 
+    def _library_stale(self):
+        """Files changed: read the library again, now when it is on screen,
+        otherwise when its tab is opened. What is shown stays until then."""
+        self._lib_stale = True
+        if self.nb.select() == str(self.tab_library):
+            self.refresh_library()
+
     def _on_library_changed(self):
-        self.lib_albums = []
+        if self.lib_albums:      # nothing may act on the old folder's albums
+            self.lib_albums = []
+            self._render_library()
         self.lib_summary.configure(text="Library folder changed. Press Refresh.")
         self._update_free_space()
 
@@ -6964,7 +7309,8 @@ class App:
             current = self.nb.nametowidget(self.nb.select())
         except Exception:
             return
-        if current is self.tab_library and not self.lib_albums and not self.lib_loading:
+        if current is self.tab_library and not self.lib_loading \
+                and (self._lib_stale or not self.lib_albums):
             if Path(self.out_var.get().strip()).is_dir():
                 self.refresh_library()
         if current is self.tab_watch:
@@ -7016,6 +7362,11 @@ class App:
         if not self._downloading():
             self.status_lbl.configure(text=f"{name}...")
         return True
+
+    @staticmethod
+    def _unless(stop, result):
+        """None for a job that was canceled: what it has is not the whole answer."""
+        return None if stop.is_set() else result
 
     def cancel_task(self):
         if self.task and self.task.is_alive():
@@ -7255,7 +7606,10 @@ class App:
         return True
 
     def fetch_liked(self):
-        self._start_listing([{"kind": "liked", "name": "liked", "url": f"{BASE}/user/liked"}])
+        """Reads what changed on the liked list; all of it with Re-scan on."""
+        self._start_listing([{"kind": "liked", "name": "liked", "url": f"{BASE}/user/liked",
+                              "root": self.out_var.get().strip(),
+                              "full": bool(self.rescan_var.get())}])
 
     def _on_listing(self, source, albums, stopped):
         kind, name = source["kind"], source["name"]
@@ -7263,6 +7617,11 @@ class App:
             self._set_login_pill(False)
             self.log("Liked albums: not logged in.", "warn")
             self._relogin(then=self.fetch_liked)
+            return
+        problem = source.get("problem")
+        if problem and not albums:
+            self.log(f"{'Liked albums' if kind == 'liked' else name}: could not be read, "
+                     f"try again later. {problem}", "warn")
             return
         # Albums that already finished cleanly would only be skipped by the
         # downloader, so leave them out of the queue unless a re-scan is wanted.
@@ -7288,14 +7647,15 @@ class App:
                                               sorted(left.items()))
                     + " (see Watchlist > Left out).")
         self.log(f"{label}: {len(albums)} found, {have} already downloaded, "
-                 f"{added} added to the queue." + note + (" (stopped early)" if stopped else ""),
+                 f"{added} added to the queue." + note + (" (stopped early)" if stopped else "")
+                 + (" Not all of it could be read." if problem else ""),
                  "ok" if albums else "warn")
         if kind == "liked" and albums:
             self._set_login_pill(True)
         if kind == "watch" and self._auto_check is not None and added:
             self._auto_check["new"] += added
             self._auto_check["names"].append(name)
-        if kind == "watch" and name in self.watch and not stopped:
+        if kind == "watch" and name in self.watch and not stopped and not problem:
             self.watch[name].update({
                 "known": len(albums), "new": len(wanted),
                 "checked": datetime.now().strftime("%Y-%m-%d %H:%M")})
@@ -7427,7 +7787,7 @@ class App:
         if stats.get("failed"):
             self.log("Some files failed. Tools > Requeue failed will try them again.", "dim")
         self._update_free_space()
-        self.lib_albums = []   # the library changed; rescan next time it is shown
+        self._library_stale()
         self.root.bell()
         self.notify(f"{head}: {summary}.", desktop=self.desk_done_var.get() and not stopped,
                     remote=not stopped, quiet=discreet_done(stats, disk_full))
@@ -7617,6 +7977,7 @@ class App:
             self.lib_summary.configure(text="The library folder does not exist yet.")
             return
         self.lib_loading = True
+        self._lib_stale = False
         self.lib_summary.configure(text="Scanning library...")
 
         def job():
@@ -7625,13 +7986,17 @@ class App:
             except Exception as e:
                 self.post(f"Library scan failed: {e!r}", "error")
                 albums = []
-            self.q.put(("call", self._library_loaded, (albums,)))
+            self.q.put(("call", self._library_loaded, (albums, root)))
 
         threading.Thread(target=job, daemon=True).start()
 
-    def _library_loaded(self, albums):
+    def _library_loaded(self, albums, root):
         self.lib_loading = False
+        if self._lib_stale or root != Path(self.out_var.get().strip()):
+            self.refresh_library()     # out of date already, or another folder by now
+            return
         self.lib_albums = albums
+        self.lib_grid.retry_thumbnails()
         self._render_library()
 
     def _schedule_lib_render(self):
@@ -8207,7 +8572,7 @@ class App:
         self.nb.select(self.tab_library)
         if self._lib_job:    # the search box queued a render that would drop the selection
             self.root.after_cancel(self._lib_job)
-        if self.lib_albums:
+        if self.lib_albums and not self.lib_loading:
             self._render_library()
             kids = self.lib_tree.get_children()
             if kids:
@@ -8257,10 +8622,14 @@ class App:
             return
         self.apply_btn.configure(state="disabled")
         self.plan_lbl.configure(text="Scanning...")
-        self.run_task("Rename scan", lambda stop: (root, *scan_renames(root, stop)),
+        self.run_task("Rename scan", lambda stop: self._unless(
+                          stop, (root, *scan_renames(root, stop))),
                       self._scan_done)
 
     def _scan_done(self, result):
+        if result is None:
+            self.plan_lbl.configure(text="Scan canceled.")
+            return
         root, plans, orphans, loose = result
         self.plans, self.plan_root = plans, root
         if loose:
@@ -8273,7 +8642,8 @@ class App:
         self.apply_btn.configure(state="normal" if plans else "disabled")
         if orphans:
             self.log(f"WARNING: {len(orphans)} leftover {TEMP_SUFFIX} scratch file(s) from "
-                     f"an interrupted rename. Check {RENAME_LOG} for their original names:",
+                     "an interrupted rename. The original name is the last part of the file "
+                     f"name, or in {RENAME_LOG}:",
                      "warn")
             for p in orphans[:10]:
                 self.log(f"    {p}", "warn")
@@ -8296,7 +8666,7 @@ class App:
         self.apply_btn.configure(state="disabled")
         self.run_task("Rename",
                       lambda stop: apply_renames(plans, root, self.post,
-                                                 verbose=len(plans) <= 300),
+                                                 verbose=len(plans) <= 300, stop=stop),
                       self._apply_done)
 
     def _apply_done(self, result):
@@ -8305,7 +8675,7 @@ class App:
         self.plans = []
         self.plan_tree.delete(*self.plan_tree.get_children())
         self.plan_lbl.configure(text="")
-        self.lib_albums = []
+        self._library_stale()
 
     def do_undo_scan(self):
         root = self._library_dir()
@@ -8344,7 +8714,8 @@ class App:
                                                  "original names?"):
             return
         self.run_task("Undo renames",
-                      lambda stop: undo_batch(root, rows, self.post, verbose=len(rows) <= 300),
+                      lambda stop: undo_batch(root, rows, self.post,
+                                              verbose=len(rows) <= 300, stop=stop),
                       self._undo_done)
 
     def do_undo_all(self):
@@ -8366,7 +8737,7 @@ class App:
             for _stamp, rows in groups:      # already newest-first; order matters
                 if stop.is_set():
                     break
-                d, s = undo_batch(root, rows, self.post, verbose=False)
+                d, s = undo_batch(root, rows, self.post, verbose=False, stop=stop)
                 total += d
                 skipped += s
             return total, skipped
@@ -8377,7 +8748,7 @@ class App:
         done, skipped = result
         self.log(f"Restored {done} file(s) to their original names, {skipped} skipped.",
                  "ok" if done else "warn")
-        self.lib_albums = []
+        self._library_stale()
         self.do_undo_scan()
 
     # ------------------------------------------------------------ tools
@@ -8388,12 +8759,22 @@ class App:
             return
         self._check_gone(sel)
 
-    def check_gone_all(self):
-        if not self.lib_albums:
+    def check_gone_all(self, scanned=False):
+        if not self.lib_albums and not scanned:
             root = self._library_dir()
             if root is None:
                 return
-            self.lib_albums = scan_library(root)
+
+            def done(albums):
+                self.task.join(2)      # it has reported, so it is as good as over
+                if albums is None or root != Path(self.out_var.get().strip()):
+                    return
+                self.lib_albums = albums
+                self._render_library()
+                self.check_gone_all(scanned=True)
+            self.run_task("Library scan", lambda stop: self._unless(stop, scan_library(root, stop)),
+                          done)
+            return
         if not self.lib_albums:
             self.log("No downloaded albums to check.", "dim")
             return
@@ -8483,11 +8864,15 @@ class App:
         if root is None:
             return
         self.run_task("Health check",
-                      lambda stop: (health_check(root), scan_library(root, stop)),
+                      lambda stop: self._unless(
+                          stop, (health_check(root), scan_library(root, stop), root)),
                       self._health_done)
 
     def _health_done(self, result):
-        h, albums = result
+        if result is None:
+            self.log("Health check canceled.", "warn")
+            return
+        h, albums, root = result
         missing = sum(len(a["missing"]) for a in albums)
         with_missing = sum(1 for a in albums if a["missing"])
         dead = sum(a["dead"] for a in albums)
@@ -8518,8 +8903,9 @@ class App:
         self.log(f"  {len(h['no_info'])} folder(s) with media but no info.json"
                  + ("  (older downloads; rename falls back to the folder name)"
                     if h["no_info"] else ""), "dim" if h["no_info"] else "ok")
-        self.lib_albums = albums
-        self._render_library()
+        if root == Path(self.out_var.get().strip()):
+            self.lib_albums = albums
+            self._render_library()
 
     def clean_parts(self):
         root = self._library_dir()
@@ -8600,15 +8986,18 @@ class App:
         exts = MEDIA_EXT if self.dup_images_var.get() else VIDEO_EXT
 
         def job(stop):
-            return find_duplicates(
+            return self._unless(stop, find_duplicates(
                 root, exts, stop=stop,
-                progress=lambda i, n: self.q.put(("task_progress", f"Compared {i} of {n}...", i, n)))
+                progress=lambda i, n: self.q.put(("task_progress", f"Compared {i} of {n}...", i, n))))
 
         if self.run_task("Duplicate scan", job, lambda g: self._dupes_done(root, g)):
             self.log("Looking for identical files. Only same-size files are compared, "
                      "so this is quick.")
 
     def _dupes_done(self, root, groups):
+        if groups is None:
+            self.log("Duplicate scan canceled.", "warn")
+            return
         if not groups:
             self.log("No duplicate files found.", "ok")
             return
@@ -8676,7 +9065,7 @@ class App:
         moved, freed = result
         self.log(f"Moved {moved} duplicate(s) into {DUP_DIR}, {fmt_bytes(freed)}. Delete "
                  f"that folder to reclaim the space, or use 'Put duplicates back'.", "ok")
-        self.lib_albums = []
+        self._library_stale()
 
     def restore_dupes(self):
         root = self._library_dir()
@@ -9946,7 +10335,13 @@ class App:
         self._finish_close(0)
 
     def _finish_close(self, tries):
-        """Give the download thread a moment to close its files cleanly."""
+        """Give the download thread a moment to close its files cleanly, and a
+        rename or move time to finish its folder and write its log."""
+        if self.task and self.task.is_alive() and tries < 300 and self.task_name in (
+                "Rename", "Undo renames", "Moving duplicates", "Restoring duplicates"):
+            self.status_lbl.configure(text=f"Finishing: {self.task_name.lower()}...")
+            self.root.after(100, lambda: self._finish_close(tries + 1))
+            return
         if self._downloading() and tries < 30:
             self.root.after(100, lambda: self._finish_close(tries + 1))
             return

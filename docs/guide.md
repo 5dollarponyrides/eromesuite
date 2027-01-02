@@ -35,8 +35,10 @@ in it works, so you can paste a whole page or message. **Paste and add** does it
 straight from the clipboard. A profile link or username queues every album on
 that profile you do not have yet.
 
-**My liked albums** fetches every album you have liked on Erome and queues the
-ones you have not downloaded. It needs a login.
+**My liked albums** queues the albums you have liked on Erome and not downloaded
+yet. It needs a login. The first time it reads your whole liked list; after that
+it reads only what changed, usually two pages. It reads the whole list again once
+a week, when you have unliked albums, or when **Re-scan completed albums** is on.
 
 **Watch clipboard**: while this is on, any album link you copy anywhere is
 added to the queue. This is also how the [userscript](userscript.md) hands
