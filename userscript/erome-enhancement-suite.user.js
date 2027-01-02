@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Erome Enhancement Suite
 // @namespace    https://github.com/5dollarponyrides/eromesuite
-// @version      3.11.2
+// @version      3.12.0
 // @description  Infinite scroll, content filtering, blacklists, favorites, keyboard navigation, sorting, video player enhancements, and more.
 // @author       EES
 // @match        https://www.erome.com/*
@@ -21,7 +21,7 @@
 // ==/UserScript==
 (function () {
     'use strict';
-    const EES_VERSION = '3.11.2'; // single source of truth - header comment must match
+    const EES_VERSION = '3.12.0'; // single source of truth - header comment must match
     // =========================================================================
     // STORAGE (GM storage - persists across sessions/incognito, unlike localStorage)
     // =========================================================================
@@ -110,15 +110,26 @@
         return map;
     }
     function saveViewed() { gmSave(VIEWED_KEY, Object.fromEntries(viewedAlbums)); }
-    function loadBlockedUsers() { return gmLoad(BLOCKED_USERS_KEY, []); }
+    // Names only, whatever an imported file or an older version left there.
+    function namesOnly(list) { return Array.isArray(list) ? list.filter(u => typeof u === 'string' && u) : []; }
+    function loadBlockedUsers() { return namesOnly(gmLoad(BLOCKED_USERS_KEY, [])); }
     function saveBlockedUsers() { gmSave(BLOCKED_USERS_KEY, blockedUsers); }
-    function loadFavoriteUsers() { return gmLoad(FAVORITE_USERS_KEY, []); }
+    function loadFavoriteUsers() { return namesOnly(gmLoad(FAVORITE_USERS_KEY, [])); }
     function saveFavoriteUsers() { gmSave(FAVORITE_USERS_KEY, favoriteUsers); }
     let settings = loadSettings();
     let viewedAlbums = loadViewed(); // Map<canonicalUrl, timestamp>
     if (viewedNeedsSave) saveViewed(); // persist one-time key migration
     let blockedUsers = loadBlockedUsers();
     let favoriteUsers = loadFavoriteUsers();
+    // Every tab keeps these lists in memory and saves them whole, so read them
+    // again right before changing one: otherwise a tab opened earlier wipes
+    // what newer tabs saved.
+    function reloadLists() {
+        viewedAlbums = loadViewed();
+        blockedUsers = loadBlockedUsers();
+        favoriteUsers = loadFavoriteUsers();
+        histEntries = loadHistory();
+    }
     let filteredCount = 0;
     // Album-page temporary filter bypass - RUNTIME ONLY, never persisted.
     // Dies automatically on navigation because script state resets per page load.
@@ -817,6 +828,7 @@
     // BLOCK / FAVORITE ACTIONS (shared by card buttons + keyboard)
     // =========================================================================
     function blockUser(username) {
+        reloadLists();
         if (!username || blockedUsers.includes(username)) return;
         blockedUsers.push(username);
         saveBlockedUsers();
@@ -837,9 +849,10 @@
         });
         updateBadge();
         toast(`Blocked ${username}`, 'Undo', () => {
+            reloadLists();
             blockedUsers = blockedUsers.filter(u => u !== username);
             saveBlockedUsers();
-            if (wasFavorite) { favoriteUsers.push(username); saveFavoriteUsers(); }
+            if (wasFavorite && !favoriteUsers.includes(username)) { favoriteUsers.push(username); saveFavoriteUsers(); }
             removed.forEach(({ el, parent, next }) => {
                 if (!parent || !parent.isConnected) return;
                 if (next && next.parentNode === parent) parent.insertBefore(el, next);
@@ -852,6 +865,7 @@
     }
     function toggleFavorite(username) {
         if (!username) return;
+        reloadLists();
         const nowFavorite = !favoriteUsers.includes(username);
         if (nowFavorite) favoriteUsers.push(username);
         else favoriteUsers = favoriteUsers.filter(u => u !== username);
@@ -876,7 +890,7 @@
     // =========================================================================
     function buildUserListHtml(users, emptyMsg) {
         return users.map(u =>
-            `<div class="ees-user-item"><span>${u}</span><button data-user="${u}">&times;</button></div>`
+            `<div class="ees-user-item"><span>${escHtml(u)}</span><button data-user="${escHtml(u)}">&times;</button></div>`
         ).join('') || `<div style="padding:6px 8px;font-size:12px;color:#555;">${emptyMsg}</div>`;
     }
     function buildSettingsPanel() {
@@ -983,14 +997,14 @@
                 <div class="ees-section">
                     <span class="ees-section-title">🚫 Keyword Blacklist</span>
                     <input type="text" class="ees-text-input" id="ees-keywords" value="${(settings.blacklistKeywords || '').replace(/"/g, '&quot;')}" placeholder="word1, word2, word3">
-                    <div class="ees-hint">Comma-separated. Albums with these words in the title are hidden.</div>
+                    <div class="ees-hint">Comma-separated. Albums with these whole words in the title are hidden.</div>
                 </div>
                 <!-- SECTION: Album Page -->
                 <div class="ees-section">
                     <span class="ees-section-title">🎬 Album Page</span>
                     <div class="ees-number-row">
                         <span class="ees-toggle-text">Min video duration</span>
-                        <input type="number" class="ees-number-input" id="ees-mindur" min="0" step="1" value="${settings.minVideoDuration}">
+                        <input type="number" class="ees-number-input" id="ees-mindur" min="0" step="1" value="${Number(settings.minVideoDuration) || 0}">
                         <span class="ees-number-unit">sec</span>
                     </div>
                     <div class="ees-hint" style="margin-top:2px">Videos shorter than this are hidden on album pages. Press T on an album page to temporarily show everything.</div>
@@ -1032,7 +1046,7 @@
                     <input type="file" id="ees-import-file" accept=".json" style="display:none">
                     <div class="ees-number-row" style="margin-top:6px">
                         <span class="ees-toggle-text">Remind me to back up every</span>
-                        <input type="number" class="ees-number-input" id="ees-backupdays" min="0" step="1" value="${settings.backupReminderDays}">
+                        <input type="number" class="ees-number-input" id="ees-backupdays" min="0" step="1" value="${Number(settings.backupReminderDays) || 0}">
                         <span class="ees-number-unit">days</span>
                     </div>
                     <div class="ees-hint" style="margin-top:2px">${lastBackupLabel()}. 0 turns the reminder off.</div>
@@ -1070,6 +1084,7 @@
         overlay.querySelectorAll('#ees-blocked-list button').forEach(btn => {
             btn.addEventListener('click', () => {
                 const user = btn.dataset.user;
+                reloadLists();
                 blockedUsers = blockedUsers.filter(u => u !== user);
                 saveBlockedUsers();
                 btn.closest('.ees-user-item').remove();
@@ -1128,6 +1143,7 @@
         document.getElementById('ees-clear-old-viewed-btn').addEventListener('click', () => {
             const cutoff = Date.now() - VIEWED_MAX_AGE_DAYS * 24 * 3600 * 1000;
             let n = 0;
+            reloadLists();
             for (const [u, t] of viewedAlbums) {
                 if (t < cutoff) { viewedAlbums.delete(u); n++; }
             }
@@ -1169,9 +1185,9 @@
                         viewedAlbums = new Map(Object.entries(data.viewedAlbums));
                         saveViewed();
                     }
-                    if (Array.isArray(data.blockedUsers)) { blockedUsers = data.blockedUsers; saveBlockedUsers(); }
-                    if (Array.isArray(data.favoriteUsers)) { favoriteUsers = data.favoriteUsers; saveFavoriteUsers(); }
-                    if (Array.isArray(data.history)) { histEntries = data.history.filter(h => h && h.url && h.kind); saveHistory(); }
+                    if (Array.isArray(data.blockedUsers)) { blockedUsers = namesOnly(data.blockedUsers); saveBlockedUsers(); }
+                    if (Array.isArray(data.favoriteUsers)) { favoriteUsers = namesOnly(data.favoriteUsers); saveFavoriteUsers(); }
+                    if (Array.isArray(data.history)) { histEntries = data.history.filter(usableEntry); saveHistory(); }
                     toast('Imported - reloading…');
                     setTimeout(() => location.reload(), 500);
                 } catch { toast('Invalid file'); }
@@ -1189,6 +1205,7 @@
     const BACKUP_ASK_AGAIN_DAYS = 7; // after a reminder is ignored
     const BACKUP_WORTH = 20;         // remembered items before a backup matters
     function exportBackup() {
+        reloadLists(); // other tabs may have added to them
         const data = {
             settings,
             viewedAlbums: Object.fromEntries(viewedAlbums),
@@ -1373,9 +1390,13 @@
     const NOT_PROFILES = new Set(['a', 'explore', 'search', 'user', 'login', 'register', 'videos',
         'faq', 'terms', 'privacy', 'dmca', 'contact', 'upload', 'settings', 'notifications', 'messages']);
     let histEntries = loadHistory(); // not `history`: that name is the browser's own
+    // Its link is opened with a click, so it has to lead to Erome.
+    function usableEntry(h) {
+        return !!h && !!h.kind && typeof h.url === 'string' && h.url.startsWith('https://www.erome.com/');
+    }
     function loadHistory() {
         const raw = gmLoad(HISTORY_KEY, []);
-        return Array.isArray(raw) ? raw.filter(h => h && h.url && h.kind) : [];
+        return Array.isArray(raw) ? raw.filter(usableEntry) : [];
     }
     function saveHistory() { gmSave(HISTORY_KEY, histEntries.slice(0, HISTORY_MAX)); }
     function profileNameOfPage() {
@@ -1420,6 +1441,7 @@
             if (!name) return;
             entry = { kind: 'profile', url: `https://www.erome.com/${encodeURIComponent(name)}`, title: name };
         }
+        histEntries = loadHistory();
         const i = histEntries.findIndex(h => h.url === entry.url);
         const old = i >= 0 ? histEntries.splice(i, 1)[0] : null;
         histEntries.unshift({ ...(old || {}), ...entry, last: Date.now(), opens: ((old && old.opens) || 0) + 1 });
@@ -1428,6 +1450,7 @@
     function historyMarkSent(urls) {
         const set = new Set(urls);
         let changed = false;
+        histEntries = loadHistory();
         histEntries.forEach(h => { if (set.has(h.url) && !h.sent) { h.sent = true; changed = true; } });
         if (changed) saveHistory();
     }
@@ -1590,7 +1613,7 @@
                 if (!histEntries.length || !confirm(`Clear all ${histEntries.length} history entries?`)) return;
                 histEntries = []; saveHistory(); renderHistory(); toast('History cleared');
             } else if (act === 'remove' && url) {
-                histEntries = histEntries.filter(h => h.url !== url); saveHistory(); renderHistory();
+                histEntries = loadHistory().filter(h => h.url !== url); saveHistory(); renderHistory();
             } else if (act === 'send' && url) {
                 if (!copyText(url)) { toast('Clipboard blocked, could not copy'); return; }
                 historyMarkSent([url]); renderHistory();
@@ -1619,7 +1642,9 @@
         });
         document.addEventListener('keydown', e => {
             if (e.key === 'Escape' && histPanel && histPanel.classList.contains('ees-open')) { toggleHistory(false); return; }
-            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return;
+            // The panel's own search box has the focus when it opens: H still closes it while empty.
+            const emptyBox = histPanel && e.target === histPanel.querySelector('input') && !e.target.value;
+            if (!emptyBox && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable)) return;
             if (e.ctrlKey || e.metaKey || e.altKey) return;
             if (document.getElementById('ees-overlay')?.classList.contains('ees-open')) return;
             if (e.key === 'h' || e.key === 'H') { e.preventDefault(); toggleHistory(); }
@@ -1761,7 +1786,9 @@
         if (!kw) return null;
         const words = kw.split(',').map(w => w.trim()).filter(Boolean);
         if (!words.length) return null;
-        return new RegExp(words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'i');
+        const any = words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+        // Whole words: "ai" is not "hair" or "Thailand".
+        return new RegExp(`(?<![\\p{L}\\p{N}])(?:${any})(?![\\p{L}\\p{N}])`, 'iu');
     }
     function albumMatchesFilter(albumEl) {
         const hasVideos = !!albumEl.querySelector('.album-videos');
@@ -1770,7 +1797,10 @@
         if (settings.contentFilter === 'images' && (hasVideos || !hasImages)) return false;
         if (settings.hideVerifiedUsers) {
             const infos = albumEl.querySelector('.album-infos');
-            if (infos && (infos.innerHTML.includes('check-circle') || infos.innerHTML.includes('verified'))) return false;
+            // Look for the icon, not the word: the album title is in there too.
+            if (infos && (infos.querySelector('[class*="check-circle"], [class*="verified"]')
+                || Array.from(infos.querySelectorAll('use')).some(u =>
+                    Array.from(u.attributes).some(a => a.value.includes('check-circle'))))) return false;
         }
         if (settings.hideViewedAlbums) {
             const link = albumEl.querySelector('a.album-link');
@@ -1832,8 +1862,10 @@
         link.dataset.eesBound = '1';
         link.addEventListener('mousedown', e => {
             // Left or middle click only - right-click (context menu) must NOT mark viewed
+            if (e.button !== 0 && e.button !== 1) return;
             const key = canonicalAlbumUrl(link.href);
-            if ((e.button === 0 || e.button === 1) && !viewedAlbums.has(key)) {
+            reloadLists();
+            if (!viewedAlbums.has(key)) {
                 viewedAlbums.set(key, Date.now());
                 saveViewed();
             }
@@ -1974,6 +2006,8 @@
     let siteLoaderDetected = false; // site's own scroll-loader seen → ours yields
     let ourClones = [];             // cards OUR loader appended - withdrawn if the site's loader appears
     let retryTimer = null;          // the one pending retry after a failed fetch
+    const AUTO_CHAIN_MAX = 8;       // pages in a row that showed nothing before asking
+    const AUTO_CHAIN_GAP_MS = 1000; // pause between pages loaded without scrolling
     const fetchStats = [];          // last 10 fetches: {page, fetched, appended, filtered, dups}
     function buildPageUrl(pageNum) {
         const path = location.pathname;
@@ -2001,6 +2035,16 @@
     function showLoader(msg) {
         const loader = ensureLoader();
         loader.innerHTML = `<span class="ees-spinner"></span> ${msg || 'Loading…'}`;
+        loader.style.display = '';
+    }
+    function showLoadMore() {
+        const loader = ensureLoader();
+        loader.textContent = `Your filters hid everything on the last ${autoChain} pages. `;
+        const b = document.createElement('button');
+        b.className = 'ees-btn-small ees-btn-secondary';
+        b.textContent = 'Load more';
+        b.addEventListener('click', () => { autoChain = 0; loadNextPage(); });
+        loader.appendChild(b);
         loader.style.display = '';
     }
     function showEndMarker() {
@@ -2103,10 +2147,11 @@
         // duplicate), keep fetching automatically - otherwise the user
         // scrolls through what feels like page after page of nothing.
         // Capped so a long filtered run can't become unbounded fetching.
-        if (stat && stat.appended === 0 && autoChain < 8) {
+        if (stat && stat.appended === 0) {
+            if (autoChain >= AUTO_CHAIN_MAX) { showLoadMore(); return; }
             autoChain++;
             showLoader(`Page ${stat.page}: 0 shown (${stat.filtered} filtered, ${stat.dups} duplicates) - loading more…`);
-            loadNextPage();
+            retryTimer = setTimeout(() => { retryTimer = null; loadNextPage(); }, AUTO_CHAIN_GAP_MS);
             return;
         }
         if (stat && stat.appended > 0) autoChain = 0;
@@ -2178,6 +2223,10 @@
             if (!['j', 'k', 'enter', 'v', 'f', 'x', 'd', 'w'].includes(key)) return;
             const albums = getNavAlbums();
             if (!albums.length) return;
+            // Sorting and new pages move cards, so go by the highlight, not the number.
+            const active = albums.findIndex(a => a.classList.contains('ees-nav-active'));
+            if (active >= 0) navIndex = active;
+            else if (key !== 'j' && key !== 'k') navIndex = -1;
             switch (key) {
                 case 'j':
                     e.preventDefault();
@@ -2193,6 +2242,7 @@
                     if (!link) return;
                     e.preventDefault();
                     const key = canonicalAlbumUrl(link.href);
+                    reloadLists();
                     if (!viewedAlbums.has(key)) {
                         viewedAlbums.set(key, Date.now());
                         saveViewed();
@@ -2208,6 +2258,7 @@
                     const link = album.querySelector('a.album-link');
                     if (!link) return;
                     const key = canonicalAlbumUrl(link.href);
+                    reloadLists();
                     if (viewedAlbums.has(key)) {
                         viewedAlbums.delete(key);
                         album.classList.remove('ees-viewed');
@@ -2302,10 +2353,10 @@
         if (!data.siteLoader && settings.autoLoadPages
             && targetPages > currentPage && targetPages - currentPage <= 40) {
             showLoader('Restoring position…');
-            let guard = 0; // hard cap so a site hiccup can't loop forever
-            while (currentPage < targetPages && !noMorePages && !siteLoaderDetected && guard++ < 60) {
-                if (loading) { await new Promise(r => setTimeout(r, 150)); continue; }
-                await loadNextPage();
+            const giveUp = Date.now() + 90000; // so a site hiccup can't loop forever
+            while (currentPage < targetPages && !noMorePages && !siteLoaderDetected && Date.now() < giveUp) {
+                if (!loading && !retryTimer) await loadNextPage();
+                await new Promise(r => setTimeout(r, 400)); // not all in one burst
             }
             if (!noMorePages) hideLoader();
         }
@@ -2406,9 +2457,11 @@
             pill.addEventListener('click', toggleAlbumFilterBypass);
             document.body.appendChild(pill);
         }
-        pill.textContent = albumTempShowAll
+        const label = albumTempShowAll
             ? `👁 Showing all - click to re-hide ${albumHiddenCount} filtered`
             : `${albumHiddenCount} hidden by filters - show all (T)`;
+        // Only on a change: the page observer would see it and evaluate again, forever.
+        if (pill.textContent !== label) pill.textContent = label;
         pill.classList.toggle('ees-bypass', albumTempShowAll);
     }
     function toggleAlbumFilterBypass() {
@@ -2425,6 +2478,7 @@
         if (!match) return;
         // Single canonical key - no more dual full-URL + canonical entries.
         const key = canonicalAlbumUrl(location.href);
+        reloadLists();
         viewedAlbums.set(key, Date.now());
         saveViewed();
         // Viewed toggle
@@ -2434,6 +2488,7 @@
             btn.className = 'ees-mark-viewed-btn ees-is-viewed';
             btn.textContent = '✓ Viewed';
             btn.addEventListener('click', () => {
+                reloadLists();
                 if (viewedAlbums.has(key)) {
                     viewedAlbums.delete(key);
                     btn.classList.remove('ees-is-viewed'); btn.textContent = '○ Not viewed';
@@ -2598,7 +2653,7 @@
                     ? window.InfiniteScroll.data(el)
                     : null;
                 const inst2 = inst || (window.jQuery ? window.jQuery(el).data('infiniteScroll') : null);
-                if (inst2 && inst2.options) { inst2.options.histEntries = false; return true; }
+                if (inst2 && inst2.options) { inst2.options.history = false; return true; }
             } catch {}
             return false;
         };

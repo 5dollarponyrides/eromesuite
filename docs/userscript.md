@@ -39,7 +39,7 @@ own.
   altogether (**Hide viewed albums**). V marks or unmarks one by hand.
 - **Hide verified users**.
 - **Keyword blacklist**: albums with any of these words in the title are
-  hidden (comma-separated).
+  hidden (comma-separated). Whole words only: "ai" does not hide "hair".
 - **Favorites and blocks**: hover an album card and click ☆ to favorite its
   uploader or ✕ to block them (with Undo). Blocked users' albums disappear
   everywhere. The ⚙ button shows how many albums are hidden on the page.

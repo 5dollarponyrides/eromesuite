@@ -244,6 +244,73 @@ const run = async () => {
   w.document.getElementById('ees-following-btn').click();
   await wait(100);
   check('the panel button reads the list now', asked.length === 1 && marked(w) === 'kj5250,Stranger,KJ5250' && /^2 followed/.test(w.document.getElementById('ees-following-hint').textContent), [asked, marked(w)]);
+  // 3.12.0: tabs opened earlier do not wipe what newer tabs saved
+  closeAll(); fetchStub = null;
+  for (const k of ['ees_history', 'ees_viewed', 'ees_favorite_users', 'ees_blocked_users', 'ees_settings', 'ees_following']) delete store[k];
+  const J = k => JSON.parse(store[k] || 'null');
+  const press = (win, key) => win.document.dispatchEvent(new win.KeyboardEvent('keydown', { key, bubbles: true }));
+  const grid = (...cs) => `<div id="albums">${cs.join('')}</div>`;
+  const t1 = await page('https://www.erome.com/explore', grid(card('TABB0001', 'u1'), card('TABB0002', 'u2')));
+  const t2 = await page('https://www.erome.com/explore', grid(card('TABB0001', 'u1'), card('TABB0002', 'u2')));
+  press(t1, 'j'); press(t1, 'f');
+  press(t2, 'j'); press(t2, 'j'); press(t2, 'f');
+  check('favorites made in two tabs are both kept', J('ees_favorite_users').sort().join() === 'u1,u2', store.ees_favorite_users);
+  await album('TABB0003', 'Opened later');
+  press(t1, 'v');
+  check('marking viewed keeps what another tab marked', ['TABB0001', 'TABB0003'].every(i => J('ees_viewed')['https://www.erome.com/a/' + i]), store.ees_viewed);
+  const a1 = await album('TABB0004', 'One'); await album('TABB0005', 'Two');
+  press(a1, 'd');
+  check('sending an album keeps the newer history', J('ees_history').length === 3 && J('ees_history').filter(x => x.sent).length <= 1, store.ees_history);
+  // The keyboard follows the highlighted card after favorites move it
+  closeAll(); delete store.ees_favorite_users;
+  w = await page('https://www.erome.com/explore', grid(card('KEYS0001', 'k1'), card('KEYS0002', 'k2'), card('KEYS0003', 'k3')));
+  press(w, 'j'); press(w, 'j'); press(w, 'j'); press(w, 'f'); press(w, 'x');
+  check('F then X blocks the highlighted uploader, not another', (J('ees_blocked_users') || []).join() === 'k3', store.ees_blocked_users);
+  delete store.ees_blocked_users; delete store.ees_favorite_users;
+  // Filters
+  const titled = (id, t, extra = '') => card(id, 'u' + id).replace('>t</a>', `>${t}</a>${extra}`);
+  w = await page('https://www.erome.com/explore', grid(titled('WORD0001', 'Blonde hair in Thailand'), titled('WORD0002', 'AI girl'),
+    titled('WORD0003', 'unverified check-circle'), titled('WORD0004', 'x', '<svg><use xlink:href="#fas-fa-check-circle"></use></svg>')));
+  check('blacklist words match whole words; verified goes by the icon',
+    Array.from(w.document.querySelectorAll('.album')).map(x => x.id).join() === 'album-WORD0001,album-WORD0003', w.document.getElementById('albums').textContent);
+  // Names and links from an imported file are not run as HTML
+  store.ees_favorite_users = JSON.stringify(['<img src=x class=evil>', 5]);
+  store.ees_history = JSON.stringify([{ kind: 'album', url: 'javascript:alert(1)', title: 'bad', last: 1 }]);
+  w = await page('https://www.erome.com/explore', listing);
+  w.document.getElementById('ees-fab').click(); w.document.getElementById('ees-hist-fab').click();
+  check('a name with HTML in it stays text', !w.document.querySelector('.evil') && w.document.getElementById('ees-favorite-list').textContent.includes('<img'));
+  check('a history link that is not Erome is dropped', !w.document.querySelector('.ees-hist-row'));
+  delete store.ees_favorite_users;
+  // H closes the panel although its search box has the focus
+  w = await page('https://www.erome.com/explore', listing);
+  press(w, 'h');
+  const box = w.document.querySelector('#ees-hist input');
+  const typeH = () => box.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'h', bubbles: true }));
+  box.value = 'bea'; typeH();
+  check('H while searching is a letter', w.document.getElementById('ees-hist').classList.contains('ees-open'));
+  box.value = ''; typeH();
+  check('H with an empty search closes History', !w.document.getElementById('ees-hist').classList.contains('ees-open'));
+  // An idle album page with something hidden is left alone
+  closeAll();
+  w = await album('IDLE0001', 'Idle'); await wait(1700);
+  let rewrites = 0;
+  const pill = w.document.getElementById('ees-album-filter-pill');
+  new w.MutationObserver(m => { rewrites += m.length; }).observe(pill, { childList: true });
+  await wait(1300);
+  check('the hidden count is not rewritten over and over', rewrites === 0, rewrites);
+  // Everything filtered: a pause between pages, then it stops and asks
+  closeAll(); store.ees_scroll = undefined;
+  let times = [];
+  fetchStub = async u => { times.push(Date.now()); const n = times.length;
+    return { ok: true, status: 200, url: String(u), headers: { get: () => null, forEach() {} },
+      text: async () => `<link rel="next" href="x">${grid(card('IMGS' + (1000 + n), 'u').replace('album-videos', 'album-images'))}` }; };
+  w = await page('https://www.erome.com/search?q=pics', grid(card('IMGS0001', 'u')));
+  await wait(11500);
+  const more = w.document.querySelector('#ees-loader button');
+  check('nine pages at most, a second apart, then a Load more button', times.length === 9 && times[8] - times[0] > 7000 && !!more, times.length);
+  if (more) more.click();
+  await wait(50);
+  check('Load more goes on', times.length === 10, times.length);
   fetchStub = null;
   console.log(fails ? `${fails} FAILED` : 'all passed'); process.exit(fails ? 1 : 0);
 };
